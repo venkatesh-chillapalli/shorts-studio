@@ -260,6 +260,12 @@ window.Studio = (() => {
       if (!COLOR_RE.test(String(c[key] ?? ""))) p.push(`video.caption.${key} must be an ASS color like &H00FFFFFF`);
     }
     needList("video.fallback_queries", cfg.video?.fallback_queries, false);
+    const hk = cfg.video?.hook_text || {};
+    needInt("video.hook_text.size", hk.size, 40, 200);
+    needInt("video.hook_text.margin_v", hk.margin_v, 0, 1500);
+    if (typeof hk.seconds !== "number" || !Number.isFinite(hk.seconds) || hk.seconds < 1 || hk.seconds > 6) {
+      p.push("video.hook_text.seconds must be a number from 1 to 6");
+    }
 
     const pt = cfg.posting_times || {};
     needText("posting_times.timezone", pt.timezone, 60);
