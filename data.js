@@ -281,12 +281,48 @@ window.Studio = (() => {
     for (const platform of ["instagram", "facebook"]) {
       if (cfg.publish?.[platform]?.enabled) p.push(`publish.${platform}: auto-posting isn't built yet; leave it off and post manually`);
     }
-    try {
-      new Intl.DateTimeFormat("en-US", { timeZone: String(pt.timezone) });
-    } catch (e) {
-      p.push("posting_times.timezone must be a timezone like America/New_York or Asia/Kolkata");
+    if (!validTz(pt.timezone)) p.push("posting_times.timezone must be a timezone like America/New_York or Asia/Kolkata");
+
+    const auds = cfg.audiences;
+    if (auds !== undefined && auds !== null) {
+      if (!Array.isArray(auds)) {
+        p.push("audiences must be a list");
+      } else {
+        const seen = new Set();
+        auds.forEach((a, i) => {
+          const where = `audiences[${i}]`;
+          if (!isObj(a)) { p.push(`${where} must be a set of fields`); return; }
+          const aid = String(a.id ?? "");
+          if (!/^[a-z0-9][a-z0-9-]{0,20}$/.test(aid)) p.push(`${where}.id must be short lowercase letters, numbers or dashes`);
+          else if (seen.has(aid)) p.push(`${where}.id '${aid}' is used twice`);
+          seen.add(aid);
+          needText(`${where}.label`, a.label, 30);
+          needInt(`${where}.share`, a.share, 0, 100);
+          needText(`${where}.target`, a.target, 200);
+          if (String(a.notes ?? "").length > 600) p.push(`${where}.notes is too long (max 600 characters)`);
+          if (a.trends_geo && !/^[A-Z]{2}$/.test(String(a.trends_geo))) p.push(`${where}.trends_geo must be a 2-letter country code like IN or US`);
+          if (a.news_locale && !LOCALE_RE.test(String(a.news_locale))) p.push(`${where}.news_locale must look like en-IN or en-US`);
+          if (a.timezone && !validTz(a.timezone)) p.push(`${where}.timezone must be a timezone like Asia/Kolkata or America/New_York`);
+          for (const platform of PLATFORMS) {
+            for (const day of ["weekday", "weekend"]) {
+              const times = a.posting_times?.[platform]?.[day] ?? [];
+              if (!Array.isArray(times) || times.some((x) => !TIME_RE.test(String(x)))) {
+                p.push(`${where}.posting_times.${platform}.${day} must be times like 12:30 (24-hour)`);
+              }
+            }
+          }
+          needList(`${where}.evergreen`, a.evergreen || []);
+          needList(`${where}.extra_hashtags`, a.extra_hashtags || []);
+        });
+        if (auds.length && !auds.some((a) => isObj(a) && Number.isInteger(a.share) && a.share > 0)) {
+          p.push("audiences: give at least one audience a share above 0");
+        }
+      }
     }
     return p;
+  }
+  function validTz(name) {
+    try { new Intl.DateTimeFormat("en-US", { timeZone: String(name) }); return true; } catch (e) { return false; }
   }
 
   // ------------------------------------------------------------------ repository data
@@ -422,6 +458,7 @@ window.Studio = (() => {
     return {
       id, name: entry.raw.name, enabled: !!entry.raw.enabled, niche: cfg.niche, language: cfg.language, locale: cfg.locale,
       videos_per_run: cfg.videos_per_run, youtube_auto: !!cfg.publish?.youtube?.enabled, problems: validate(entry.raw, defs),
+      audiences: (Array.isArray(cfg.audiences) ? cfg.audiences : []).map((a) => ({ id: a.id, label: a.label, share: a.share })),
       stats: {
         total: vids.length, ready: ready.length,
         this_week: vids.filter((v) => (v.created || "") >= weekAgo).length,
@@ -587,12 +624,12 @@ window.Studio = (() => {
     return { ok: true, warnings };
   }
 
-  async function generate(id, { count, upload }) {
+  async function generate(id, { count, upload, audience }) {
     count = Number(count) || 1;
     if (count < 1 || count > 6) return { ok: false, errors: ["Count must be 1 to 6"] };
-    await request(repoApi(`/actions/workflows/${WORKFLOW}/dispatches`), {
-      method: "POST", body: { ref: "main", inputs: { account: id, count: String(count), upload: upload ? "true" : "false" } },
-    });
+    const inputs = { account: id, count: String(count), upload: upload ? "true" : "false" };
+    if (audience) inputs.audience = String(audience);
+    await request(repoApi(`/actions/workflows/${WORKFLOW}/dispatches`), { method: "POST", body: { ref: "main", inputs } });
     invalidate("runs");
     return { ok: true };
   }

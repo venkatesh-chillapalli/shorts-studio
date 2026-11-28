@@ -187,3 +187,18 @@ dialog.player video { display: block; width: 100%; max-height: 80vh; background:
 .setup .steps li { margin-bottom: 6px; }
 .connect-form { display: grid; gap: 14px; margin-top: 4px; }
 code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .92em; background: var(--surface-2); padding: 1px 5px; border-radius: 5px; }
+
+/* ---------- audience mix ---------- */
+:root { --aud-bg: #efe9fb; --aud: #5b3aa6; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --aud-bg: #2a2140; --aud: #c4b2f5; } }
+:root[data-theme="dark"] { --aud-bg: #2a2140; --aud: #c4b2f5; }
+.b-aud { background: var(--aud-bg); color: var(--aud); }
+.aud-card { border: 1px solid var(--border); border-radius: 10px; padding: 14px; background: var(--surface-2); margin-bottom: 12px; }
+.aud-card.invalid { border-color: var(--bad); }
+.aud-head { display: flex; flex-wrap: wrap; gap: 10px 12px; align-items: flex-end; margin-bottom: 8px; }
+.aud-head .field { flex: 1; min-width: 160px; }
+.aud-head .aud-share { flex: 0 0 110px; min-width: 0; }
+.aud-err { margin-bottom: 8px; }
+.aud-err:empty { display: none; }
+.aud-more { margin-top: 12px; }
+.aud-more summary { cursor: pointer; font-weight: 600; font-size: 13px; color: var(--muted); margin-bottom: 10px; }

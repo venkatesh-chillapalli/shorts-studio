@@ -163,6 +163,9 @@ function jobBadge(j) {
 
 function accountHead(acc, tab) {
   const genUpload = acc.youtube_auto ? `<label class="check"><input type="checkbox" id="gen-upload"> auto-upload to YouTube</label>` : "";
+  const genAudience = acc.audiences?.length > 1
+    ? `<select id="gen-audience" aria-label="Audience for these videos" style="width:auto"><option value="">Keep the mix</option>${acc.audiences.map((a) => `<option value="${esc(a.id)}">Only ${esc(a.label)}</option>`).join("")}</select>`
+    : "";
   return `
   <div class="page-head">
     <h1>${esc(acc.name)}</h1>
@@ -171,6 +174,7 @@ function accountHead(acc, tab) {
     <span class="spacer"></span>
     <div class="row-flex">
       <select id="gen-count" aria-label="How many videos" style="width:auto">${[1, 2, 3, 4, 5, 6].map((n) => `<option value="${n}">${n} video${n > 1 ? "s" : ""}</option>`).join("")}</select>
+      ${genAudience}
       ${genUpload}
       <button class="btn primary" id="gen">▶ Make now</button>
     </div>
@@ -188,7 +192,9 @@ function wireGenerate(acc) {
     const btn = $("#gen");
     btn.disabled = true;
     try {
-      const r = await Studio.generate(acc.id, { count: +$("#gen-count").value, upload: !!$("#gen-upload")?.checked });
+      const r = await Studio.generate(acc.id, {
+        count: +$("#gen-count").value, upload: !!$("#gen-upload")?.checked, audience: $("#gen-audience")?.value || "",
+      });
       if (!r.ok) throw new Error(r.errors.join("; "));
       toast("Started in the cloud. Videos show up here in about 5-10 minutes (watch the Runs tab).");
     } catch (e) { toast(e.message, true); }
@@ -281,15 +287,24 @@ function nextBest(times, tz) {
   } catch (e) { return null; }
   return null;
 }
-const bestLabel = (cfg, platform) => {
-  const b = nextBest(cfg?.posting_times?.[platform], cfg?.posting_times?.timezone);
+// Posting times for one video: its audience's times (e.g. India prime time), else the account's.
+function timesFor(cfg, v) {
+  const prof = (cfg?.audiences || []).find((a) => a.id === v?.audience);
+  const base = cfg?.posting_times || {};
+  const out = { timezone: prof?.timezone || base.timezone };
+  for (const [p] of PLATFORMS) out[p] = prof?.posting_times?.[p] || base[p];
+  return out;
+}
+const bestLabel = (cfg, platform, v) => {
+  const pt = timesFor(cfg, v);
+  const b = nextBest(pt[platform], pt.timezone);
   if (!b) return "";
-  return `Best next time: <b>${esc(b.when.toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" }))}</b> your time (${esc(b.hm)} ${esc(cfg.posting_times.timezone.split("/").pop().replace("_", " "))})`;
+  return `Best next time: <b>${esc(b.when.toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" }))}</b> your time (${esc(b.hm)} ${esc(String(pt.timezone).split("/").pop().replace("_", " "))})`;
 };
 
 // ---------------------------------------------------------------- videos
 const OPEN = new Set();
-let VFILTER = "all", VQUERY = "";
+let VFILTER = "all", VQUERY = "", VAUD = "";
 
 async function viewVideos(id) {
   const acc = account(id);
@@ -309,9 +324,11 @@ async function viewVideos(id) {
     if (VFILTER === "ready" && (v.status === "failed" || isPosted(v))) return false;
     if (VFILTER === "posted" && !isPosted(v)) return false;
     if (VFILTER === "failed" && v.status !== "failed") return false;
+    if (VAUD && v.audience !== VAUD) return false;
     if (VQUERY && !((v.title || "") + " " + (v.topic || "")).toLowerCase().includes(VQUERY)) return false;
     return true;
   };
+  const audLabels = new Map((cfg.audiences || []).map((a) => [a.id, a.label]));
   const copyField = (i, label, key, text) => `
     <div class="field-copy"><label>${esc(label)} <button class="btn small" data-copy="${i}|${key}">Copy</button></label><pre>${esc(text)}</pre></div>`;
 
@@ -323,7 +340,7 @@ async function viewVideos(id) {
         <h3>${title}<span class="spacer"></span>
           <label class="check"><input type="checkbox" data-posted="${i}|${p}" ${v.posted?.[p] ? "checked" : ""}> Posted</label></h3>
         ${inner}
-        <div class="besttime">${bestLabel(cfg, p)}</div>
+        <div class="besttime">${bestLabel(cfg, p, v)}</div>
       </div>`;
     const studio = v.youtube_id ? `<div class="small"><a href="https://studio.youtube.com/video/${encodeURIComponent(v.youtube_id)}/edit" target="_blank" rel="noopener">Open in YouTube Studio</a> (already uploaded as a private draft)</div>` : "";
     return `<div class="postit">
@@ -346,7 +363,7 @@ async function viewVideos(id) {
       return `<div class="vcard">
         <div class="vtop">
           <div><div class="vtitle">${esc(v.title || v.topic || v.asset || "Untitled")}</div>
-            <div class="vmeta">${statusBadge(v)} ${esc(meta)}</div>
+            <div class="vmeta">${statusBadge(v)} ${v.audience ? `<span class="badge b-aud">For ${esc(audLabels.get(v.audience) || v.audience_label || v.audience)}</span>` : ""} ${esc(meta)}</div>
             ${v.error ? `<div class="verr">${esc(v.error)}</div>` : ""}</div>
           <div class="vactions">
             ${canPost ? `<span class="posted-dots" aria-label="Posted to">${dots}</span>` : ""}
@@ -365,6 +382,7 @@ async function viewVideos(id) {
     view().innerHTML = accountHead(acc, "videos") + `
       <div class="row-flex" style="margin-bottom:12px">
         <div class="chips">${chips}</div><span class="spacer"></span>
+        ${audLabels.size > 1 ? `<select id="vaud" aria-label="Filter by audience" style="width:auto"><option value="">All audiences</option>${[...audLabels].map(([aid, label]) => `<option value="${esc(aid)}" ${VAUD === aid ? "selected" : ""}>${esc(label)}</option>`).join("")}</select>` : ""}
         <input type="search" id="vsearch" placeholder="Search title or topic" value="${esc(VQUERY)}" style="max-width:240px">
         <button class="btn small" id="vrefresh">↻ Refresh</button>
       </div>
@@ -373,6 +391,7 @@ async function viewVideos(id) {
     wireGenerate(acc);
 
     $$("[data-filter]").forEach((b) => b.addEventListener("click", () => { VFILTER = b.dataset.filter; render(); }));
+    $("#vaud")?.addEventListener("change", (e) => { VAUD = e.target.value; render(); });
     $("#vsearch").addEventListener("input", (e) => {
       VQUERY = e.target.value.trim().toLowerCase();
       const pos = e.target.selectionStart;
@@ -482,6 +501,8 @@ const SCHEMA = [
     { path: "closing_line", label: "Closing line", type: "text", wide: true, help: "Spoken and captioned at the end of every video. {name} is replaced with the account name." },
     { path: "videos_per_run", label: "Videos per day", type: "number", min: 1, max: 6 },
   ] },
+  { id: "audiences", title: "Audience mix", custom: true,
+    note: "Every video is made for one of these audiences. Shares are balanced over time: 50/50 with 2 videos a day gives one of each; with 1 a day they alternate. Each audience has its own trends country, writing notes and posting times." },
   { id: "topics", title: "Topic sources", note: "Where topic ideas come from. Turn on the ones that fit the niche.", fields: [
     { path: "topics.sources.google_trends.enabled", label: "Google Trends", type: "toggle" },
     { path: "topics.sources.google_trends.geo", label: "Trends country code", type: "text", help: "US, IN, GB…" },
@@ -592,6 +613,64 @@ function readField(f) {
   }
 }
 
+// ---------------------------------------------------------------- audience mix editor
+const AUD_PLATFORMS = [["youtube", "YouTube"], ["instagram", "Instagram"], ["facebook", "Facebook"]];
+
+function audienceCard(a, i) {
+  const times = (p, d) => esc((a.posting_times?.[p]?.[d] || []).join(", "));
+  const text = (k, label, extra = "") =>
+    `<div class="field"><label>${esc(label)}</label><input type="text" data-a="${i}" data-k="${k}" value="${esc(a[k] ?? "")}" ${extra}></div>`;
+  return `<div class="aud-card" data-card="${i}">
+    <div class="aud-head">
+      <div class="field"><label>Name</label><input type="text" data-a="${i}" data-k="label" value="${esc(a.label ?? "")}" maxlength="30"></div>
+      <div class="field aud-share"><label>Share %</label><input type="number" min="0" max="100" data-a="${i}" data-k="share" value="${esc(a.share ?? 0)}"></div>
+      <button class="btn small danger" type="button" data-aud-remove="${i}">Remove</button>
+    </div>
+    <div class="ferr aud-err"></div>
+    <div class="fields">
+      <div class="field wide"><label>Who these videos are for</label><textarea rows="2" data-a="${i}" data-k="target">${esc(a.target ?? "")}</textarea></div>
+      <div class="field wide"><label>Writing notes</label><textarea rows="3" data-a="${i}" data-k="notes">${esc(a.notes ?? "")}</textarea>
+        <div class="help">For example: money in rupees (₹, lakh, crore), Indian examples and places.</div></div>
+      ${text("trends_geo", "Google Trends country", 'placeholder="IN" maxlength="2"')}
+      ${text("news_locale", "News region", 'placeholder="en-IN" list="aud-locales"')}
+      ${text("timezone", "Audience timezone", 'placeholder="Asia/Kolkata" list="aud-tz"')}
+    </div>
+    <details class="aud-more"><summary>Posting times &amp; extras</summary>
+      <div class="fields">
+        ${AUD_PLATFORMS.map(([p, label]) => `
+          <div class="field"><label>${label}: weekdays</label><input type="text" data-a="${i}" data-k="posting_times.${p}.weekday" value="${times(p, "weekday")}" placeholder="12:30, 20:00"></div>
+          <div class="field"><label>${label}: weekends</label><input type="text" data-a="${i}" data-k="posting_times.${p}.weekend" value="${times(p, "weekend")}" placeholder="11:00, 19:30"></div>`).join("")}
+        <div class="field"><label>Extra topic ideas (one per line)</label><textarea rows="4" data-a="${i}" data-k="evergreen">${esc((a.evergreen || []).join("\n"))}</textarea></div>
+        <div class="field"><label>Extra hashtags (one per line)</label><textarea rows="4" data-a="${i}" data-k="extra_hashtags">${esc((a.extra_hashtags || []).join("\n"))}</textarea></div>
+      </div>
+    </details>
+  </div>`;
+}
+
+function audValue(k, raw) {
+  if (k === "share") return raw === "" ? 0 : parseInt(raw, 10);
+  if (k === "evergreen" || k === "extra_hashtags") return raw.split("\n").map((x) => x.trim()).filter(Boolean);
+  if (k.startsWith("posting_times.")) return raw.split(/[,\s]+/).map((x) => x.trim()).filter(Boolean);
+  if (k === "trends_geo") return raw.trim().toUpperCase();
+  return raw.trim();
+}
+
+function cleanAudiences(list) {
+  return (list || []).map((a) => {
+    const c = structuredClone(a);
+    for (const k of ["notes", "trends_geo", "news_locale", "timezone"]) if (!c[k]) delete c[k];
+    const pt = c.posting_times || {};
+    for (const p of Object.keys(pt)) {
+      const weekday = pt[p]?.weekday || [];
+      const weekend = pt[p]?.weekend || [];
+      if (!weekday.length && !weekend.length) delete pt[p];
+      else pt[p] = { weekday, weekend };
+    }
+    if (Object.keys(pt).length) c.posting_times = pt; else delete c.posting_times;
+    return c;
+  });
+}
+
 async function viewSettings(id) {
   const acc = account(id);
   view().innerHTML = accountHead(acc, "settings") + `<p class="muted">Loading settings…</p>`;
@@ -604,8 +683,14 @@ async function viewSettings(id) {
     <div class="form-layout">
       <nav class="form-nav">${SCHEMA.map((s) => `<a href="#/a/${esc(id)}/settings" data-jump="${s.id}">${esc(s.title)}</a>`).join("")}</nav>
       <div>
-        ${SCHEMA.map((s) => `<section class="card fsection" id="sec-${s.id}"><h2>${esc(s.title)}</h2><p>${esc(s.note)}</p>
-          <div class="fields">${s.fields.map((f) => fieldHtml(f, cfg)).join("")}</div></section>`).join("")}
+        ${SCHEMA.map((s) => s.custom
+          ? `<section class="card fsection" id="sec-${s.id}"><h2>${esc(s.title)}</h2><p>${esc(s.note)}</p>
+              <div id="aud-list"></div>
+              <div class="row-flex"><button class="btn" type="button" id="aud-add">+ Add audience</button><span class="muted small" id="aud-total"></span></div>
+              <datalist id="aud-locales">${LOCALES.map((x) => `<option value="${esc(x)}">`).join("")}</datalist>
+              <datalist id="aud-tz">${TIMEZONES.map((x) => `<option value="${esc(x)}">`).join("")}</datalist></section>`
+          : `<section class="card fsection" id="sec-${s.id}"><h2>${esc(s.title)}</h2><p>${esc(s.note)}</p>
+              <div class="fields">${s.fields.map((f) => fieldHtml(f, cfg)).join("")}</div></section>`).join("")}
         <section class="card fsection"><h2>Remove account</h2><p>Stops all videos for this account and moves its settings to accounts/_archived/ (videos already made stay downloadable on GitHub).</p>
           <button class="btn danger" id="archive">Remove ${esc(acc.name)}</button></section>
         <div class="savebar"><button class="btn primary" id="save">Save settings</button>
@@ -618,6 +703,43 @@ async function viewSettings(id) {
     ev.preventDefault();
     document.getElementById("sec-" + a.dataset.jump).scrollIntoView({ behavior: "smooth" });
   }));
+
+  // audience mix: edited in memory, written into the account on Save
+  const AUDS = structuredClone(Array.isArray(cfg.audiences) ? cfg.audiences : []);
+  const audList = $("#aud-list");
+  const audTotal = () => {
+    const sum = AUDS.reduce((t, a) => t + (Number.isInteger(a.share) ? a.share : 0), 0);
+    $("#aud-total").textContent = AUDS.length
+      ? `Total share: ${sum}%${sum !== 100 ? " (shares work as proportions, so they don't have to add up to 100)" : ""}`
+      : "";
+  };
+  const renderAuds = () => {
+    audList.innerHTML = AUDS.map(audienceCard).join("")
+      || `<p class="muted small">No audiences: every video uses the account's own audience. Add one to start a mix.</p>`;
+    audTotal();
+  };
+  audList.addEventListener("input", (e) => {
+    const el = e.target;
+    if (!el.dataset || !el.dataset.k) return;
+    setPath(AUDS[+el.dataset.a], el.dataset.k, audValue(el.dataset.k, el.value));
+    audTotal();
+  });
+  audList.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-aud-remove]");
+    if (!b) return;
+    const a = AUDS[+b.dataset.audRemove];
+    if (!confirm(`Remove the "${a.label}" audience from the mix? (It's only saved when you press Save settings.)`)) return;
+    AUDS.splice(+b.dataset.audRemove, 1);
+    renderAuds();
+  });
+  $("#aud-add").addEventListener("click", () => {
+    let n = AUDS.length + 1;
+    while (AUDS.some((a) => a.id === `audience-${n}`)) n++;
+    AUDS.push({ id: `audience-${n}`, label: "New audience", share: 0, target: "", notes: "", evergreen: [], extra_hashtags: [] });
+    renderAuds();
+    audList.lastElementChild?.scrollIntoView({ behavior: "smooth", block: "center" });
+  });
+  renderAuds();
 
   async function loadVoices() {
     const sel = document.getElementById(fid("voice.name"));
@@ -645,16 +767,26 @@ async function viewSettings(id) {
 
   $("#save").addEventListener("click", async () => {
     const raw = structuredClone(detail.raw);
-    SCHEMA.forEach((s) => s.fields.forEach((f) => setPath(raw, f.path, readField(f))));
-    $$(".field").forEach((el) => { el.classList.remove("invalid"); $(".ferr", el).textContent = ""; });
+    SCHEMA.forEach((s) => (s.fields || []).forEach((f) => setPath(raw, f.path, readField(f))));
+    // only write the mix into the account when it differs from what it inherits (keeps the file small)
+    const mix = cleanAudiences(AUDS);
+    if (detail.raw.audiences !== undefined || JSON.stringify(mix) !== JSON.stringify(cleanAudiences(cfg.audiences))) raw.audiences = mix;
+    $$(".field").forEach((el) => { el.classList.remove("invalid"); const fe = $(".ferr", el); if (fe) fe.textContent = ""; });
+    $$(".aud-card").forEach((el) => { el.classList.remove("invalid"); $(".aud-err", el).textContent = ""; });
     $("#form-errors").innerHTML = "";
     const btn = $("#save");
     btn.disabled = true; btn.textContent = "Saving…";
     try {
       const r = await Studio.saveAccount(id, raw);
       if (!r.ok) {
-        const all = SCHEMA.flatMap((s) => s.fields.map((f) => f.path)).sort((a, b) => b.length - a.length);
+        const all = SCHEMA.flatMap((s) => (s.fields || []).map((f) => f.path)).sort((a, b) => b.length - a.length);
         (r.errors || []).forEach((err) => {
+          const card = /^audiences\[(\d+)\]/.exec(err);
+          if (card) {
+            const el = $(`.aud-card[data-card="${card[1]}"]`);
+            if (el) { el.classList.add("invalid"); const fe = $(".aud-err", el); fe.textContent = (fe.textContent ? fe.textContent + " · " : "") + err.replace(/^audiences\[\d+\]\./, ""); }
+            return;
+          }
           const path = all.find((p) => err.startsWith(p));
           const el = path && $(`.field[data-path="${path}"]`);
           if (el) { el.classList.add("invalid"); $(".ferr", el).textContent = err; }
