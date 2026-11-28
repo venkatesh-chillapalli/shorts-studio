@@ -269,10 +269,16 @@ function miniActivity(id) {
     <div class="pbar ${pct === null ? "indeterminate" : ""}"><span style="width:${pct === null ? 30 : pct}%"></span></div></div>`;
 }
 
+const emptyText = (id) => (ACTIVITY[id] || PENDING[id])
+  ? "Your first videos are being made (see above). They'll appear here when they're ready."
+  : "No videos yet. Click ▶ Make now, or wait for the daily run.";
+
 function updateActivityUI() {
   if (ROUTE[0] === "a" && ROUTE[1] && (ROUTE[2] || "videos") === "videos") {
     const box = $("#activity");
     if (box) box.innerHTML = activityBlock(ROUTE[1]);
+    const none = $("#vnone");
+    if (none) none.textContent = emptyText(ROUTE[1]);
   } else if (!ROUTE.length) {
     $$("[data-act]").forEach((el) => { el.innerHTML = miniActivity(el.dataset.act); });
   }
@@ -502,7 +508,7 @@ async function viewVideos(id) {
         <button class="btn small" id="vrefresh">↻ Refresh</button>
       </div>
       <div id="activity">${activityBlock(id)}</div>
-      <div class="card">${list || `<div class="empty">${videos.length ? "No videos match." : (ACTIVITY[id] || PENDING[id]) ? "Your first videos are being made (see above)." : "No videos yet. Click ▶ Make now, or wait for the daily run."}</div>`}</div>
+      <div class="card">${list || (videos.length ? `<div class="empty">No videos match.</div>` : `<div class="empty" id="vnone">${emptyText(id)}</div>`)}</div>
       <p class="muted small">Downloads come straight from your private GitHub repository, so be signed in to github.com in this browser.</p>`;
     wireGenerate(acc);
 
