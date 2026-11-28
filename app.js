@@ -353,6 +353,7 @@ async function viewVideos(id) {
             ${v.preview ? `<button class="btn small" data-watch="${i}">▶ Watch</button>` : ""}
             ${download}${yt}
             ${canPost ? `<button class="btn small" data-toggle="${i}">${OPEN.has(v.asset) ? "Hide text" : "Post it"}</button>` : ""}
+            <button class="btn small danger" data-delete="${i}" title="Delete this video permanently">Delete</button>
           </div>
         </div>
         ${canPost && OPEN.has(v.asset) ? postPanel(v, i) : ""}
@@ -380,6 +381,29 @@ async function viewVideos(id) {
     });
     $("#vrefresh").addEventListener("click", async () => { Studio.invalidate(); await loadState(); viewVideos(id); });
     $$("[data-watch]").forEach((b) => b.addEventListener("click", () => watch(id, videos[+b.dataset.watch])));
+    $$("[data-delete]").forEach((b) => b.addEventListener("click", async () => {
+      const v = videos[+b.dataset.delete];
+      const onYouTube = v.youtube_id
+        ? "\n\nIt stays on YouTube: delete it in YouTube Studio too if you want it gone there."
+        : "";
+      if (!confirm(`Delete "${v.title || v.asset}"?\n\nThis permanently removes the video, its preview and its text from Shorts Studio. It can't be undone.${onYouTube}`)) return;
+      b.disabled = true;
+      b.textContent = "Deleting…";
+      try {
+        const r = await Studio.deleteVideo(id, v);
+        if (!r.ok) throw new Error((r.errors || []).join("; "));
+        const at = videos.indexOf(v);
+        if (at >= 0) videos.splice(at, 1);
+        OPEN.delete(v.asset);
+        render();
+        toast(r.warnings.length ? `Deleted (note: ${r.warnings.join("; ")})` : "Video deleted", r.warnings.length > 0);
+        loadState().catch(() => { /* counts refresh on the next visit */ });
+      } catch (e) {
+        toast(e.message, true);
+        b.disabled = false;
+        b.textContent = "Delete";
+      }
+    }));
     $$("[data-toggle]").forEach((b) => b.addEventListener("click", () => {
       const a = videos[+b.dataset.toggle].asset;
       OPEN.has(a) ? OPEN.delete(a) : OPEN.add(a);

@@ -319,6 +319,15 @@ window.Studio = (() => {
     return text ? JSON.parse(text) : {};
   });
 
+  // Deleted videos are listed here instead of being cut out of history.json, because the daily run
+  // writes history.json and editing it from the browser could collide with a run saving at the same time.
+  const deletedMarks = (id) => cached(`deleted:${id}`, 30, async () => {
+    const { text } = await readFile(`data/${id}/deleted.json`);
+    return text ? JSON.parse(text) : {};
+  });
+  const videoKey = (v) => v.asset || `entry-${String(v.created || "").replace(/[^0-9A-Za-z]/g, "")}`;
+  const nowIso = () => new Date().toISOString().replace(/\.\d+Z$/, "+00:00");
+
   const releases = () => cached("releases", 60, async () => {
     const batch = await request(repoApi("/releases?per_page=100"));
     const found = {};
@@ -355,10 +364,10 @@ window.Studio = (() => {
     }
     return out;
   });
-  const previewFiles = (id) => cached(`previews:${id}`, 60, async () => {
-    if (!(await previewBranches()).has(id)) return new Set();
+  const previewFiles = (id) => cached(`previews:${id}`, 60, async () => { // Map: file name -> blob sha
+    if (!(await previewBranches()).has(id)) return new Map();
     const items = await request(repoApi(`/contents?ref=${encodeURIComponent(`previews/${id}`)}`));
-    return new Set((Array.isArray(items) ? items : []).filter((i) => i.type === "file").map((i) => i.name));
+    return new Map((Array.isArray(items) ? items : []).filter((i) => i.type === "file").map((i) => [i.name, i.sha]));
   });
   const previewBlobs = new Map();
   function previewUrl(id, asset) {
@@ -381,10 +390,10 @@ window.Studio = (() => {
   }
 
   async function videos(id) {
-    const [hist, post, rels, prev] = await Promise.all([
-      history(id), posted(id), releases().catch(() => ({})), previewFiles(id).catch(() => new Set()),
+    const [hist, post, rels, prev, gone] = await Promise.all([
+      history(id), posted(id), releases().catch(() => ({})), previewFiles(id).catch(() => new Map()), deletedMarks(id),
     ]);
-    return hist.map((v) => {
+    return hist.filter((v) => !gone[videoKey(v)]).map((v) => {
       let download = null;
       if (v.release && v.asset) {
         const known = rels[v.release]?.[`${v.asset}.mp4`];
@@ -394,7 +403,7 @@ window.Studio = (() => {
         };
       }
       return {
-        ...v, status: v.status || (v.youtube_id ? "uploaded" : "unknown"), download,
+        ...v, key: videoKey(v), status: v.status || (v.youtube_id ? "uploaded" : "unknown"), download,
         preview: !!v.asset && prev.has(`${v.asset}.mp4`), posted: post[v.asset || ""] || {},
       };
     }).sort((a, b) => (b.created || "").localeCompare(a.created || ""));
@@ -502,7 +511,7 @@ window.Studio = (() => {
       const { text, sha } = await readFile(path);
       const data = text ? JSON.parse(text) : {};
       const marks = data[asset] || (data[asset] = {});
-      if (value) marks[platform] = new Date().toISOString().replace(/\.\d+Z$/, "+00:00");
+      if (value) marks[platform] = nowIso();
       else delete marks[platform];
       try {
         await writeFile(path, JSON.stringify(data, null, 2), `Mark ${platform} ${value ? "posted" : "not posted"}: ${asset}`, sha);
@@ -513,6 +522,69 @@ window.Studio = (() => {
       }
     }
     return { ok: false, errors: ["Couldn't save, please try again."] };
+  }
+
+  async function deleteVideo(id, v) {
+    const key = videoKey(v);
+    if (!/^[A-Za-z0-9._-]{1,120}$/.test(key)) return { ok: false, errors: ["Can't identify this video"] };
+    // 1. Hide it first, so the app never shows a video whose files are already gone.
+    const path = `data/${id}/deleted.json`;
+    for (let attempt = 0; ; attempt++) {
+      const { text, sha } = await readFile(path);
+      const data = text ? JSON.parse(text) : {};
+      data[key] = { deleted_at: nowIso(), title: v.title || null, topic: v.topic || null };
+      try {
+        await writeFile(path, JSON.stringify(data, null, 2), `Delete video: ${v.title || key}`, sha);
+        break;
+      } catch (e) {
+        if (!e.conflict || attempt >= 2) throw e;
+      }
+    }
+    invalidate(`deleted:${id}`);
+    const warnings = [];
+
+    // 2. The full-quality files in its release; the release itself too once it's empty.
+    if (v.release && v.asset) {
+      try {
+        const rel = await request(repoApi(`/releases/tags/${encodeURIComponent(v.release)}`));
+        const all = rel.assets || [];
+        const mine = all.filter((a) => a.name.startsWith(`${v.asset}.`));
+        for (const a of mine) await request(repoApi(`/releases/assets/${a.id}`), { method: "DELETE" });
+        if (mine.length === all.length) {
+          await request(repoApi(`/releases/${rel.id}`), { method: "DELETE" });
+          await request(repoApi(`/git/refs/tags/${encodeURIComponent(v.release)}`), { method: "DELETE" }).catch(() => {});
+        }
+      } catch (e) {
+        if (e.status !== 404) warnings.push(`the full video couldn't be removed (${e.message})`);
+      }
+      invalidate("releases");
+    }
+
+    // 3. Its preview copy.
+    const name = `${v.asset}.mp4`;
+    const sha = v.asset ? (await previewFiles(id).catch(() => new Map())).get(name) : null;
+    if (sha) {
+      const who = await identity();
+      const del = (blobSha) => request(repoApi(`/contents/${encodeURIComponent(name)}`), {
+        method: "DELETE", body: { message: `Delete preview: ${v.title || v.asset}`, sha: blobSha, branch: `previews/${id}`, committer: who, author: who },
+      });
+      try {
+        await del(sha);
+      } catch (e) {
+        if (e.status === 409 || e.status === 422) { // the branch moved: fetch the current sha and retry once
+          try {
+            const meta = await request(repoApi(`/contents/${encodeURIComponent(name)}?ref=${encodeURIComponent(`previews/${id}`)}`));
+            await del(meta.sha);
+          } catch (e2) {
+            if (e2.status !== 404) warnings.push(`the preview couldn't be removed (${e2.message})`);
+          }
+        } else if (e.status !== 404) {
+          warnings.push(`the preview couldn't be removed (${e.message})`);
+        }
+      }
+      invalidate(`previews:${id}`);
+    }
+    return { ok: true, warnings };
   }
 
   async function generate(id, { count, upload }) {
@@ -541,7 +613,7 @@ window.Studio = (() => {
 
   return {
     init, connect, signOut, lastRepo, connected: () => !!auth, repo: () => auth?.repo,
-    state, account, videos, saveAccount, createAccount, archiveAccount, setPosted, generate,
+    state, account, videos, saveAccount, createAccount, archiveAccount, setPosted, deleteVideo, generate,
     voices, sampleUrl, previewUrl, invalidate, PLATFORMS, GitHubError,
   };
 })();
