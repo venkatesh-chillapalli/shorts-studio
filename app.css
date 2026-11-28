@@ -188,6 +188,24 @@ dialog.player video { display: block; width: 100%; max-height: 80vh; background:
 .connect-form { display: grid; gap: 14px; margin-top: 4px; }
 code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .92em; background: var(--surface-2); padding: 1px 5px; border-radius: 5px; }
 
+/* ---------- live progress ---------- */
+.activity { margin-bottom: 14px; border-color: var(--info); overflow: hidden; }
+.activity-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 12px;
+                 padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--info-bg); font-size: 14px; }
+.vcard.creating .vtop { align-items: center; }
+.pct { font-weight: 700; font-variant-numeric: tabular-nums; font-size: 15px; }
+.pbar { height: 8px; background: var(--surface-2); border-radius: 999px; overflow: hidden; margin-top: 10px; }
+.pbar > span { display: block; height: 100%; background: var(--accent); border-radius: 999px; transition: width .8s ease; }
+.vcard.failed .pbar > span { background: var(--bad); }
+.pbar.indeterminate > span { width: 30% !important; animation: pbar-slide 1.4s ease-in-out infinite; }
+@keyframes pbar-slide { 0% { margin-left: -30%; } 100% { margin-left: 100%; } }
+.mini-act { display: grid; gap: 5px; font-size: 13px; }
+.mini-act .pbar { margin-top: 0; height: 6px; }
+@media (prefers-reduced-motion: reduce) {
+  .pbar.indeterminate > span { animation: none; margin-left: 35%; }
+  .pbar > span { transition: none; }
+}
+
 /* ---------- audience mix ---------- */
 :root { --aud-bg: #efe9fb; --aud: #5b3aa6; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --aud-bg: #2a2140; --aud: #c4b2f5; } }

@@ -373,11 +373,11 @@ window.Studio = (() => {
     return found;
   });
 
-  const runs = () => cached("runs", 20, async () => {
+  const runs = () => cached("runs", 8, async () => {
     const data = await request(repoApi(`/actions/workflows/${WORKFLOW}/runs?per_page=15`));
     return Promise.all((data.workflow_runs || []).map(async (r) => {
       const done = r.status === "completed";
-      const jobs = await cached(`jobs:${r.id}`, done ? 1e9 : 20,
+      const jobs = await cached(`jobs:${r.id}`, done ? 1e9 : 8,
         async () => (await request(repoApi(`/actions/runs/${r.id}/jobs?per_page=50`))).jobs || []);
       return {
         id: r.id, number: r.run_number, title: r.display_title, event: r.event, status: r.status,
@@ -385,10 +385,63 @@ window.Studio = (() => {
         jobs: jobs.filter((j) => j.name !== "plan").map((j) => ({
           account: j.name === "produce" ? "earlier single-account run" : j.name, // runs from before multi-account support
           status: j.status, conclusion: j.conclusion, started: j.started_at, completed: j.completed_at, url: j.html_url,
+          steps: (j.steps || []).map((s) => ({ name: s.name, status: s.status, number: s.number })),
         })),
       };
     }));
   });
+
+  // ------------------------------------------------------------------ live activity (videos being made)
+  // The run writes progress.json to branch status/<account>; GitHub's job steps cover the time before
+  // and after the Python part (setting up the machine, saving).
+  const progressFile = (id) => cached(`progress:${id}`, 5, async () => {
+    try {
+      const text = await request(repoApi(`/contents/progress.json?ref=${encodeURIComponent(`status/${id}`)}`),
+        { accept: "application/vnd.github.raw+json", text: true });
+      return JSON.parse(text);
+    } catch (e) {
+      if (e.status === 404 || e instanceof SyntaxError) return null;
+      throw e;
+    }
+  });
+
+  function jobPhase(job) {
+    if (job.status !== "in_progress") return "queued";
+    const steps = job.steps || [];
+    const make = steps.findIndex((s) => s.name === "Make videos");
+    let current = steps.findIndex((s) => s.status === "in_progress");
+    if (current < 0) current = steps.map((s) => s.status).lastIndexOf("completed");
+    if (make < 0 || current < make) return "setup";
+    return current === make ? "making" : "saving";
+  }
+
+  async function activity() {
+    const [allRuns, accts] = await Promise.all([runs(), accounts()]);
+    const ids = Object.keys(accts);
+    const out = {};
+    for (const r of allRuns) {
+      if (r.status === "completed") continue;
+      const named = /^Shorts: (.+)$/.exec(r.title || "")?.[1] || "";
+      const live = r.jobs.filter((j) => ids.includes(j.account));
+      if (!live.length) { // queued, or still deciding which accounts to run
+        const forIds = ids.includes(named) ? [named]
+          : named === "all enabled accounts" ? ids.filter((i) => accts[i].raw.enabled) : [];
+        for (const id of forIds) out[id] = out[id] || { phase: "queued", run: r, videos: [] };
+        continue;
+      }
+      for (const j of live) {
+        if (j.status === "completed") continue; // this account is already done in this run
+        const phase = jobPhase(j);
+        let videos = [];
+        if (phase === "making" || phase === "saving") {
+          const prog = await progressFile(j.account).catch(() => null);
+          if (prog && String(prog.run_id) === String(r.id)) videos = prog.videos || []; // ignore a previous run's file
+        }
+        out[j.account] = { phase, run: r, job: j, videos };
+      }
+    }
+    return out;
+  }
 
   // Preview copies live in branches previews/<account> (release files can't be streamed into a page).
   const previewBranches = () => cached("preview-branches", 60, async () => {
@@ -650,7 +703,7 @@ window.Studio = (() => {
 
   return {
     init, connect, signOut, lastRepo, connected: () => !!auth, repo: () => auth?.repo,
-    state, account, videos, saveAccount, createAccount, archiveAccount, setPosted, deleteVideo, generate,
+    state, account, videos, activity, saveAccount, createAccount, archiveAccount, setPosted, deleteVideo, generate,
     voices, sampleUrl, previewUrl, invalidate, PLATFORMS, GitHubError,
   };
 })();

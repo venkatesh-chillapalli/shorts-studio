@@ -47,10 +47,14 @@ const FRAMED = (() => { try { return window.top !== window.self; } catch (e) { r
 // ---------------------------------------------------------------- state + routing
 let STATE = null;
 let ROUTE = [];
+let ACTIVITY = {}; // account id -> { phase, run, job, videos } for videos being made right now
+const PENDING = {}; // account id -> { since, count, audienceLabel } right after "Make now", until the run shows up
 
 async function loadState(refresh = false) {
+  const first = !STATE;
   STATE = await Studio.state(refresh);
   renderTopbar();
+  if (first) refreshActivity(); // show anything already being made as soon as the app opens
 }
 const account = (id) => STATE.accounts.find((a) => a.id === id);
 
@@ -191,16 +195,126 @@ function wireGenerate(acc) {
   $("#gen").addEventListener("click", async () => {
     const btn = $("#gen");
     btn.disabled = true;
+    const count = +$("#gen-count").value;
+    const audSel = $("#gen-audience");
     try {
-      const r = await Studio.generate(acc.id, {
-        count: +$("#gen-count").value, upload: !!$("#gen-upload")?.checked, audience: $("#gen-audience")?.value || "",
-      });
+      const r = await Studio.generate(acc.id, { count, upload: !!$("#gen-upload")?.checked, audience: audSel?.value || "" });
       if (!r.ok) throw new Error(r.errors.join("; "));
-      toast("Started in the cloud. Videos show up here in about 5-10 minutes (watch the Runs tab).");
+      PENDING[acc.id] = { since: Date.now(), count, audienceLabel: audSel?.value ? audSel.selectedOptions[0].textContent.replace(/^Only /, "") : null };
+      updateActivityUI();
+      toast("Started in the cloud. You can watch its progress here; it takes about 5-10 minutes.");
+      setTimeout(() => refreshActivity(true), 6000);
     } catch (e) { toast(e.message, true); }
     btn.disabled = false;
   });
 }
+
+// ---------------------------------------------------------------- live progress (videos being made)
+const PHASE_LABELS = {
+  queued: "Waiting for a cloud machine…",
+  setup: "Setting up the cloud machine…",
+  making: "Making videos…",
+  saving: "Saving to your library…",
+};
+
+function progressRow(v) {
+  const failed = v.status === "failed";
+  const finished = v.status === "done";
+  const pct = finished ? 99 : (Number.isFinite(v.percent) ? Math.max(0, Math.min(100, v.percent)) : null);
+  const label = failed ? `Failed${v.error ? ": " + v.error : ""}` : finished ? "Finished, saving to your library…" : (v.stage_label || "Working…");
+  const name = v.title || (v.total > 1 ? `New video ${v.index} of ${v.total}` : "New video");
+  return `<div class="vcard creating ${failed ? "failed" : ""}">
+    <div class="vtop">
+      <div><div class="vtitle">${esc(name)}</div>
+        <div class="vmeta"><span class="badge ${failed ? "b-bad" : "b-info"}">${failed ? "Failed" : "Creating…"}</span>
+          ${v.audience_label ? `<span class="badge b-aud">For ${esc(v.audience_label)}</span>` : ""} ${esc(label)}</div></div>
+      <div class="pct">${pct === null ? "" : `${pct}%`}</div>
+    </div>
+    <div class="pbar ${pct === null ? "indeterminate" : ""}" role="progressbar" aria-label="${esc(name)}" ${pct === null ? "" : `aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"`}><span style="width:${pct === null ? 30 : pct}%"></span></div>
+  </div>`;
+}
+
+function activityBlock(id) {
+  const a = ACTIVITY[id];
+  const p = PENDING[id];
+  if (!a && !p) return "";
+  let rows;
+  if (!a) {
+    rows = Array.from({ length: p.count || 1 }, (_, k) =>
+      progressRow({ index: k + 1, total: p.count, stage_label: "Starting the run…", audience_label: p.audienceLabel }));
+  } else if (!a.videos.length) {
+    rows = [progressRow({ title: a.phase === "saving" ? "Your new videos" : null, stage_label: PHASE_LABELS[a.phase], percent: a.phase === "saving" ? 98 : null })];
+  } else {
+    rows = a.videos.map((v) => progressRow({ ...v, total: a.videos.length }));
+  }
+  const since = a?.run?.started || (p && new Date(p.since).toISOString());
+  return `<div class="card activity">
+    <div class="activity-head"><b>Being made now</b>
+      <span class="muted small">${since ? `started ${esc(ago(since))}` : ""}${a?.run?.url ? ` · <a href="${esc(a.run.url)}" target="_blank" rel="noopener">Run log</a>` : ""}</span></div>
+    ${rows.join("")}
+  </div>`;
+}
+
+function miniActivity(id) {
+  const a = ACTIVITY[id];
+  const p = PENDING[id];
+  if (!a && !p) return "";
+  const vids = a?.videos || [];
+  const pct = vids.length
+    ? Math.round(vids.reduce((t, v) => t + (v.status === "working" ? (v.percent || 0) : 99), 0) / vids.length)
+    : (a?.phase === "saving" ? 98 : null);
+  const label = !a ? "Starting…" : a.phase === "making" && vids.length
+    ? `Creating ${vids.length} video${vids.length > 1 ? "s" : ""}` : PHASE_LABELS[a.phase].replace("…", "");
+  return `<div class="mini-act"><div><span class="badge b-info">${esc(label)}</span>${pct === null ? "" : ` <b>${pct}%</b>`}</div>
+    <div class="pbar ${pct === null ? "indeterminate" : ""}"><span style="width:${pct === null ? 30 : pct}%"></span></div></div>`;
+}
+
+function updateActivityUI() {
+  if (ROUTE[0] === "a" && ROUTE[1] && (ROUTE[2] || "videos") === "videos") {
+    const box = $("#activity");
+    if (box) box.innerHTML = activityBlock(ROUTE[1]);
+  } else if (!ROUTE.length) {
+    $$("[data-act]").forEach((el) => { el.innerHTML = miniActivity(el.dataset.act); });
+  }
+}
+
+let ACT_BUSY = false;
+let ACT_TICK = 0;
+async function refreshActivity(force = false) {
+  if (ACT_BUSY || !Studio.connected() || !STATE) return;
+  ACT_BUSY = true;
+  try {
+    const next = await Studio.activity();
+    const finished = Object.keys(ACTIVITY).filter((id) => !next[id]);
+    ACTIVITY = next;
+    for (const id of Object.keys(PENDING)) {
+      if (next[id] || Date.now() - PENDING[id].since > 180000) delete PENDING[id];
+    }
+    if (finished.length) {
+      // a run just finished: its new videos are now in history, releases and previews
+      Studio.invalidate("releases", "preview-branches", ...finished.flatMap((id) => [`history:${id}`, `posted:${id}`, `previews:${id}`, `deleted:${id}`]));
+      const names = finished.map((id) => account(id)?.name || id).join(", ");
+      toast(`New videos are ready: ${names}`);
+      await loadState();
+      const onIt = !ROUTE.length || (ROUTE[0] === "a" && finished.includes(ROUTE[1]) && (ROUTE[2] || "videos") !== "settings");
+      if (onIt) { route(true); return; }
+    }
+    updateActivityUI();
+  } catch (e) {
+    if (force) toast(e.message, true);
+  } finally {
+    ACT_BUSY = false;
+  }
+}
+
+// every 8 s while something is being made, every 40 s otherwise (to notice the daily run)
+setInterval(() => {
+  if (document.visibilityState !== "visible") return;
+  ACT_TICK++;
+  const busy = Object.keys(ACTIVITY).length || Object.keys(PENDING).length;
+  if (busy || ACT_TICK % 5 === 0) refreshActivity();
+}, 8000);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") refreshActivity(); });
 
 // ---------------------------------------------------------------- overview
 function viewOverview() {
@@ -222,6 +336,7 @@ function viewOverview() {
       </div>
       <div class="small muted">Last run: ${jobBadge(a.last_job)} ${a.last_job ? esc(ago(a.last_job.started)) : ""}
         ${a.youtube_auto ? ' · <span class="badge b-info">YouTube auto-upload</span>' : ""}</div>
+      <div data-act="${esc(a.id)}">${miniActivity(a.id)}</div>
       <div class="acct-actions">
         <a class="btn primary small" href="#/a/${esc(a.id)}">Videos</a>
         <a class="btn small" href="#/a/${esc(a.id)}/settings">Settings</a>
@@ -386,7 +501,8 @@ async function viewVideos(id) {
         <input type="search" id="vsearch" placeholder="Search title or topic" value="${esc(VQUERY)}" style="max-width:240px">
         <button class="btn small" id="vrefresh">↻ Refresh</button>
       </div>
-      <div class="card">${list || `<div class="empty">${videos.length ? "No videos match." : "No videos yet. Click ▶ Make now, or wait for the daily run."}</div>`}</div>
+      <div id="activity">${activityBlock(id)}</div>
+      <div class="card">${list || `<div class="empty">${videos.length ? "No videos match." : (ACTIVITY[id] || PENDING[id]) ? "Your first videos are being made (see above)." : "No videos yet. Click ▶ Make now, or wait for the daily run."}</div>`}</div>
       <p class="muted small">Downloads come straight from your private GitHub repository, so be signed in to github.com in this browser.</p>`;
     wireGenerate(acc);
 
@@ -868,6 +984,8 @@ $("#signout").addEventListener("click", () => {
   if (!confirm("Sign out of Shorts Studio on this device? You'll need your token to connect again.")) return;
   Studio.signOut();
   STATE = null;
+  ACTIVITY = {};
+  for (const k of Object.keys(PENDING)) delete PENDING[k];
   location.hash = "#/";
   route();
 });
