@@ -1,0 +1,514 @@
+"use strict";
+/* Shorts Studio data layer. Everything the app reads or writes goes straight from this browser to the
+   GitHub REST API (api.github.com) with your token. No other server is involved. */
+window.Studio = (() => {
+  const API = "https://api.github.com";
+  const WORKFLOW = "daily-shorts.yml";
+  const CRON_UTC = [4, 15]; // keep in sync with the workflow's schedule
+  const PLATFORMS = ["youtube", "instagram", "facebook"];
+  const STORE_KEY = "shorts-studio-auth";
+  const REPO_KEY = "shorts-studio-repo";
+  const KEY_ORDER = ["id", "name", "enabled", "language", "locale", "niche", "audience", "tone", "closing_line",
+    "videos_per_run", "topics", "script", "voice", "video", "posting_times", "platform_text", "publish"];
+  const HEADER = "# Managed by the Shorts Studio app. You can also edit it by hand.\n";
+  const ID_RE = /^[a-z0-9][a-z0-9-]{1,40}$/;
+  const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+  const RATE_RE = /^[+-]\d{1,2}%$/;
+  const COLOR_RE = /^&H[0-9A-Fa-f]{8}$/;
+  const LOCALE_RE = /^[a-z]{2,3}-[A-Z]{2}$/;
+  const REPO_RE = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
+
+  let auth = null; // { repo, token }
+  const cache = new Map();
+
+  class GitHubError extends Error {
+    constructor(status, message, raw) { super(message); this.status = status; this.raw = raw || ""; }
+  }
+
+  // ------------------------------------------------------------------ connection
+  function storedAuth() {
+    for (const store of [sessionStorage, localStorage]) {
+      try {
+        const v = JSON.parse(store.getItem(STORE_KEY) || "null");
+        if (v && v.repo && v.token) return v;
+      } catch (e) { /* storage blocked */ }
+    }
+    return null;
+  }
+  function forget() {
+    for (const store of [sessionStorage, localStorage]) { try { store.removeItem(STORE_KEY); } catch (e) { /* ignore */ } }
+  }
+  function init() { auth = storedAuth(); return !!auth; }
+  function lastRepo() { try { return localStorage.getItem(REPO_KEY) || ""; } catch (e) { return ""; } }
+
+  async function connect(repo, token, remember) {
+    repo = String(repo || "").trim().replace(/^https?:\/\/github\.com\//, "").replace(/\.git$/, "").replace(/\/+$/, "");
+    token = String(token || "").trim();
+    if (!REPO_RE.test(repo)) throw new GitHubError(0, "The repository should look like owner/name, for example your-name/finance-shorts.");
+    if (!token) throw new GitHubError(0, "Paste your GitHub token first.");
+    const previous = auth;
+    auth = { repo, token };
+    cache.clear();
+    try {
+      const info = await request(`${API}/repos/${repo}`);
+      const { text } = await readFile("defaults.yaml");
+      if (!text) throw new GitHubError(0, `${repo} doesn't look like a Shorts Studio repository (no defaults.yaml).`);
+      if (info.private === false) console.warn("Heads up: this repository is public.");
+    } catch (e) { auth = previous; cache.clear(); throw e; }
+    forget();
+    try {
+      (remember ? localStorage : sessionStorage).setItem(STORE_KEY, JSON.stringify(auth));
+      localStorage.setItem(REPO_KEY, repo);
+    } catch (e) { /* private mode: stays connected for this tab only */ }
+    return true;
+  }
+  function signOut() { forget(); auth = null; cache.clear(); }
+
+  // ------------------------------------------------------------------ HTTP
+  function explain(status, raw) {
+    if (status === 401) return "GitHub didn't accept your token (it may be wrong or expired). Sign out and connect with a new token.";
+    if (status === 403 && /rate limit/i.test(raw)) return "GitHub's hourly request limit was reached. Wait a few minutes and try again.";
+    if (status === 403) return `Your token isn't allowed to do this (${raw || "403"}). It needs Contents and Actions set to "Read and write" for this repository.`;
+    if (status === 404) return `GitHub says "not found"${raw ? ` (${raw})` : ""}. Check the repository name and that your token has access to it.`;
+    if (status === 422) return `GitHub refused the change: ${raw}`;
+    return `GitHub error ${status}${raw ? ": " + raw : ""}`;
+  }
+
+  async function request(url, { method = "GET", body, accept = "application/vnd.github+json", text = false } = {}) {
+    if (!auth) throw new GitHubError(401, "Not connected.");
+    const headers = { Accept: accept, Authorization: `Bearer ${auth.token}`, "X-GitHub-Api-Version": "2022-11-28" };
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    let r;
+    try {
+      r = await fetch(url, { method, headers, cache: "no-store", body: body === undefined ? undefined : JSON.stringify(body) });
+    } catch (e) {
+      throw new GitHubError(0, "Couldn't reach GitHub. Check your internet connection and try again.");
+    }
+    if (r.status === 204) return null;
+    if (!r.ok) {
+      let raw = "";
+      try { raw = (await r.json()).message || ""; } catch (e) { /* not JSON */ }
+      throw new GitHubError(r.status, explain(r.status, raw), raw);
+    }
+    return text ? r.text() : r.json();
+  }
+
+  const repoApi = (p) => `${API}/repos/${auth.repo}${p}`;
+  const encPath = (p) => p.split("/").map(encodeURIComponent).join("/");
+
+  function b64decode(b64) {
+    const bin = atob(String(b64).replace(/\s/g, ""));
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  }
+  function b64encode(text) {
+    const bytes = new TextEncoder().encode(text);
+    let bin = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(bin);
+  }
+
+  function cached(key, ttlSec, fn) {
+    const hit = cache.get(key);
+    if (hit && Date.now() - hit.t < ttlSec * 1000) return hit.v;
+    const v = fn();
+    cache.set(key, { t: Date.now(), v });
+    v.catch(() => { if (cache.get(key)?.v === v) cache.delete(key); });
+    return v;
+  }
+  function invalidate(...prefixes) {
+    for (const k of [...cache.keys()]) if (!prefixes.length || prefixes.some((p) => k.startsWith(p))) cache.delete(k);
+  }
+
+  // ------------------------------------------------------------------ files (Contents API)
+  async function readFile(path) {
+    try {
+      const d = await request(repoApi(`/contents/${encPath(path)}`));
+      if (Array.isArray(d)) throw new GitHubError(0, `${path} is a folder, not a file`);
+      if (d.encoding === "base64") return { text: b64decode(d.content), sha: d.sha };
+      // files over 1 MB come without content in the JSON; fetch the raw bytes instead
+      const raw = await request(repoApi(`/contents/${encPath(path)}`), { accept: "application/vnd.github.raw+json", text: true });
+      return { text: raw, sha: d.sha };
+    } catch (e) {
+      if (e.status === 404) return { text: null, sha: null };
+      throw e;
+    }
+  }
+  async function listDir(path) {
+    try {
+      const d = await request(repoApi(`/contents/${encPath(path)}`));
+      return Array.isArray(d) ? d : [];
+    } catch (e) {
+      if (e.status === 404) return [];
+      throw e;
+    }
+  }
+  // Commits use GitHub's private noreply address, so your real email never appears in the history.
+  const identity = () => cached("me", 3600, async () => {
+    const me = await request(`${API}/user`);
+    return { name: me.login, email: `${me.id}+${me.login}@users.noreply.github.com` };
+  });
+  async function writeFile(path, text, message, sha) {
+    const who = await identity();
+    const body = { message, content: b64encode(text), committer: who, author: who };
+    if (sha) body.sha = sha;
+    try {
+      return (await request(repoApi(`/contents/${encPath(path)}`), { method: "PUT", body })).content.sha;
+    } catch (e) {
+      if (e.status === 409 || (e.status === 422 && /sha/i.test(e.raw))) e.conflict = true;
+      throw e;
+    }
+  }
+  async function deleteFile(path, message, sha) {
+    const who = await identity();
+    await request(repoApi(`/contents/${encPath(path)}`), { method: "DELETE", body: { message, sha, committer: who, author: who } });
+  }
+
+  // ------------------------------------------------------------------ YAML + settings helpers
+  const fromYaml = (text) => (text ? jsyaml.load(text) : null) || {};
+  function toYaml(raw) {
+    const ordered = {};
+    for (const k of KEY_ORDER) if (k in raw) ordered[k] = raw[k];
+    for (const k of Object.keys(raw)) if (!(k in ordered)) ordered[k] = raw[k];
+    // Quote every string so Python's YAML reader can never reinterpret one (e.g. "12:30" as a number).
+    return HEADER + jsyaml.dump(ordered, { lineWidth: -1, noRefs: true, forceQuotes: true, quotingType: '"' });
+  }
+  const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+  function merge(base, over) {
+    const out = structuredClone(base || {});
+    for (const [k, v] of Object.entries(over || {})) {
+      out[k] = isObj(v) && isObj(out[k]) ? merge(out[k], v) : structuredClone(v);
+    }
+    return out;
+  }
+  const slugify = (text) => text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "account";
+
+  function newAccount(name, template, existing) {
+    const base = slugify(name);
+    let id = base;
+    let n = 2;
+    while (existing.includes(id)) id = `${base}-${n++}`;
+    const raw = structuredClone(template);
+    delete raw.template_label;
+    delete raw.template_description;
+    Object.assign(raw, { id, name: name.trim(), enabled: false });
+    const yt = raw.publish?.youtube;
+    if (isObj(yt)) { yt.enabled = false; yt.secrets_prefix = ""; } // a copy must never upload to another channel
+    return raw;
+  }
+
+  // Same rules as src/accounts.py validate() in the videos repository.
+  function validate(raw, defs) {
+    const p = [];
+    const cfg = merge(defs, raw);
+    const needText = (path, v, max = 400) => {
+      if (typeof v !== "string" || !v.trim()) p.push(`${path} is required`);
+      else if (v.length > max) p.push(`${path} is too long (max ${max} characters)`);
+    };
+    const needInt = (path, v, lo, hi) => {
+      if (!Number.isInteger(v) || v < lo || v > hi) p.push(`${path} must be a whole number from ${lo} to ${hi}`);
+    };
+    const needList = (path, v, allowEmpty = true) => {
+      if (!Array.isArray(v) || v.some((x) => typeof x !== "string" || !x.trim())) p.push(`${path} must be a list of text items`);
+      else if (!allowEmpty && !v.length) p.push(`${path} needs at least one item`);
+    };
+
+    if (!ID_RE.test(String(cfg.id ?? ""))) p.push("id must be 2-41 lowercase letters, numbers or dashes");
+    needText("name", cfg.name, 60);
+    needText("language", cfg.language, 40);
+    if (!LOCALE_RE.test(String(cfg.locale ?? ""))) p.push("locale must look like en-US, en-IN or te-IN");
+    needText("niche", cfg.niche);
+    needText("audience", cfg.audience);
+    if (String(cfg.closing_line ?? "").length > 140) p.push("closing_line is too long (max 140 characters)");
+    needInt("videos_per_run", cfg.videos_per_run, 1, 6);
+
+    const t = cfg.topics || {};
+    const src = t.sources || {};
+    needList("topics.evergreen", t.evergreen);
+    needInt("topics.avoid_repeat_days", t.avoid_repeat_days, 0, 365);
+    if (src.google_news?.enabled) needList("topics.sources.google_news.queries", src.google_news.queries, false);
+    if (src.rss?.enabled) {
+      const urls = src.rss.urls || [];
+      needList("topics.sources.rss.urls", urls, false);
+      if (urls.some((u) => !/^https?:\/\//.test(String(u)))) p.push("topics.sources.rss.urls must start with http:// or https://");
+    }
+    if (!Object.values(src).some((v) => isObj(v) && v.enabled) && !(t.evergreen || []).length) {
+      p.push("turn on at least one topic source or add evergreen topics");
+    }
+
+    const s = cfg.script || {};
+    needInt("script.min_words", s.min_words, 30, 400);
+    needInt("script.max_words", s.max_words, 30, 400);
+    if (Number.isInteger(s.min_words) && Number.isInteger(s.max_words) && s.min_words >= s.max_words) {
+      p.push("script.min_words must be smaller than script.max_words");
+    }
+    needList("script.hook_styles", s.hook_styles, false);
+    needList("script.banned_phrases", s.banned_phrases);
+
+    const v = cfg.voice || {};
+    needText("voice.name", v.name, 80);
+    needList("voice.fallbacks", v.fallbacks);
+    if (!RATE_RE.test(String(v.rate ?? ""))) p.push("voice.rate must look like +0%, -10% or +5%");
+
+    const c = cfg.video?.caption || {};
+    needText("video.caption.font", c.font, 80);
+    needInt("video.caption.size", c.size, 40, 160);
+    needInt("video.caption.words_per_group", c.words_per_group, 1, 6);
+    needInt("video.caption.margin_v", c.margin_v, 0, 1500);
+    for (const key of ["color", "highlight"]) {
+      if (!COLOR_RE.test(String(c[key] ?? ""))) p.push(`video.caption.${key} must be an ASS color like &H00FFFFFF`);
+    }
+    needList("video.fallback_queries", cfg.video?.fallback_queries, false);
+
+    const pt = cfg.posting_times || {};
+    needText("posting_times.timezone", pt.timezone, 60);
+    for (const platform of PLATFORMS) {
+      for (const day of ["weekday", "weekend"]) {
+        const times = pt[platform]?.[day] ?? [];
+        if (!Array.isArray(times) || times.some((x) => !TIME_RE.test(String(x)))) {
+          p.push(`posting_times.${platform}.${day} must be times like 12:30 (24-hour)`);
+        }
+      }
+    }
+
+    const yt = cfg.publish?.youtube || {};
+    if (!["private", "scheduled", "public"].includes(yt.mode)) p.push("publish.youtube.mode must be private, scheduled or public");
+    const prefix = String(yt.secrets_prefix ?? "");
+    if (prefix && !/^[A-Z][A-Z0-9_]*_$/.test(prefix)) {
+      p.push("publish.youtube.secrets_prefix must be capitals/underscores ending in _, e.g. HISTORY_");
+    }
+    for (const platform of ["instagram", "facebook"]) {
+      if (cfg.publish?.[platform]?.enabled) p.push(`publish.${platform}: auto-posting isn't built yet; leave it off and post manually`);
+    }
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: String(pt.timezone) });
+    } catch (e) {
+      p.push("posting_times.timezone must be a timezone like America/New_York or Asia/Kolkata");
+    }
+    return p;
+  }
+
+  // ------------------------------------------------------------------ repository data
+  const defaults = () => cached("defaults", 300, async () => fromYaml((await readFile("defaults.yaml")).text));
+
+  const templates = () => cached("templates", 300, async () => {
+    const out = {};
+    const items = (await listDir("templates/accounts")).filter((i) => i.type === "file" && i.name.endsWith(".yaml"));
+    await Promise.all(items.map(async (i) => { out[i.name.slice(0, -5)] = fromYaml((await readFile(i.path)).text); }));
+    return out;
+  });
+
+  const accounts = () => cached("accounts", 30, async () => {
+    const out = {};
+    const items = (await listDir("accounts")).filter((i) => i.type === "file" && i.name.endsWith(".yaml"));
+    await Promise.all(items.map(async (i) => {
+      const { text, sha } = await readFile(i.path);
+      if (text) out[i.name.slice(0, -5)] = { raw: fromYaml(text), sha };
+    }));
+    return out;
+  });
+
+  const history = (id) => cached(`history:${id}`, 30, async () => {
+    const { text } = await readFile(`data/${id}/history.json`);
+    return text ? (JSON.parse(text).videos || []) : [];
+  });
+
+  const posted = (id) => cached(`posted:${id}`, 30, async () => {
+    const { text } = await readFile(`data/${id}/posted.json`);
+    return text ? JSON.parse(text) : {};
+  });
+
+  const releases = () => cached("releases", 60, async () => {
+    const batch = await request(repoApi("/releases?per_page=100"));
+    const found = {};
+    for (const rel of batch) {
+      found[rel.tag_name] = Object.fromEntries((rel.assets || []).map((a) => [a.name, { size: a.size, url: a.browser_download_url }]));
+    }
+    return found;
+  });
+
+  const runs = () => cached("runs", 20, async () => {
+    const data = await request(repoApi(`/actions/workflows/${WORKFLOW}/runs?per_page=15`));
+    return Promise.all((data.workflow_runs || []).map(async (r) => {
+      const done = r.status === "completed";
+      const jobs = await cached(`jobs:${r.id}`, done ? 1e9 : 20,
+        async () => (await request(repoApi(`/actions/runs/${r.id}/jobs?per_page=50`))).jobs || []);
+      return {
+        id: r.id, number: r.run_number, title: r.display_title, event: r.event, status: r.status,
+        conclusion: r.conclusion, url: r.html_url, started: r.run_started_at || r.created_at, updated: r.updated_at,
+        jobs: jobs.filter((j) => j.name !== "plan").map((j) => ({
+          account: j.name === "produce" ? "earlier single-account run" : j.name, // runs from before multi-account support
+          status: j.status, conclusion: j.conclusion, started: j.started_at, completed: j.completed_at, url: j.html_url,
+        })),
+      };
+    }));
+  });
+
+  function nextRun() {
+    const now = new Date();
+    const n = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), CRON_UTC[0], CRON_UTC[1]));
+    if (n <= now) n.setUTCDate(n.getUTCDate() + 1);
+    return n.toISOString();
+  }
+
+  async function videos(id) {
+    const [hist, post, rels] = await Promise.all([history(id), posted(id), releases().catch(() => ({}))]);
+    return hist.map((v) => {
+      let download = null;
+      if (v.release && v.asset) {
+        const known = rels[v.release]?.[`${v.asset}.mp4`];
+        download = {
+          url: known?.url || `https://github.com/${auth.repo}/releases/download/${encodeURIComponent(v.release)}/${encodeURIComponent(v.asset)}.mp4`,
+          size: known?.size || null,
+        };
+      }
+      return { ...v, status: v.status || (v.youtube_id ? "uploaded" : "unknown"), download, posted: post[v.asset || ""] || {} };
+    }).sort((a, b) => (b.created || "").localeCompare(a.created || ""));
+  }
+
+  async function summary(id, entry, allRuns, defs) {
+    const cfg = merge(defs, entry.raw);
+    const vids = await videos(id);
+    const weekAgo = new Date(Date.now() - 7 * 864e5).toISOString();
+    const ready = vids.filter((v) => ["rendered", "uploaded"].includes(v.status) && !PLATFORMS.every((p) => v.posted?.[p]));
+    let lastJob = null;
+    for (const r of allRuns) {
+      const j = r.jobs.find((x) => x.account === id);
+      if (j) { lastJob = { ...j, run: r.number, run_url: r.url }; break; }
+    }
+    return {
+      id, name: entry.raw.name, enabled: !!entry.raw.enabled, niche: cfg.niche, language: cfg.language, locale: cfg.locale,
+      videos_per_run: cfg.videos_per_run, youtube_auto: !!cfg.publish?.youtube?.enabled, problems: validate(entry.raw, defs),
+      stats: {
+        total: vids.length, ready: ready.length,
+        this_week: vids.filter((v) => (v.created || "") >= weekAgo).length,
+        failed: vids.filter((v) => v.status === "failed").length,
+      },
+      last_job: lastJob,
+    };
+  }
+
+  async function state(refresh = false) {
+    if (refresh) invalidate();
+    const errors = [];
+    const [defs, accts, tpls, allRuns] = await Promise.all([
+      defaults(), accounts(),
+      templates().catch((e) => { errors.push(`Couldn't read templates: ${e.message}`); return {}; }),
+      runs().catch((e) => { errors.push(`Couldn't read runs: ${e.message}`); return []; }),
+    ]);
+    const ids = Object.keys(accts).sort((a, b) => (!accts[a].raw.enabled - !accts[b].raw.enabled) || a.localeCompare(b));
+    const sums = await Promise.all(ids.map((id) => summary(id, accts[id], allRuns, defs)
+      .catch((e) => { errors.push(`${id}: ${e.message}`); return null; })));
+    const tlist = Object.entries(tpls)
+      .sort(([a], [b]) => ((a === "blank") - (b === "blank")) || a.localeCompare(b))
+      .map(([key, t]) => ({ key, label: t.template_label || key, description: t.template_description || "" }));
+    return { repo: auth.repo, accounts: sums.filter(Boolean), templates: tlist, runs: allRuns.slice(0, 10), next_run: nextRun(), errors };
+  }
+
+  async function account(id) {
+    const [accts, defs] = await Promise.all([accounts(), defaults()]);
+    const entry = accts[id];
+    if (!entry) throw new GitHubError(404, `Unknown account '${id}'`);
+    return { raw: structuredClone(entry.raw), merged: merge(defs, entry.raw), problems: validate(entry.raw, defs) };
+  }
+
+  // ------------------------------------------------------------------ actions
+  async function saveAccount(id, raw) {
+    const [accts, defs] = await Promise.all([accounts(), defaults()]);
+    const entry = accts[id];
+    if (!entry) throw new GitHubError(404, `Unknown account '${id}'`);
+    if (raw.id !== id) return { ok: false, errors: ["The account id can't be changed. Create a new account instead."] };
+    const problems = validate(raw, defs);
+    if (problems.length) return { ok: false, errors: problems };
+    try {
+      await writeFile(`accounts/${id}.yaml`, toYaml(raw), `Update settings: ${raw.name}`, entry.sha);
+    } catch (e) {
+      if (e.conflict) return { ok: false, errors: ["These settings were changed somewhere else since you opened them. Reload the page and try again."] };
+      throw e;
+    }
+    invalidate("accounts");
+    return { ok: true };
+  }
+
+  async function createAccount({ name, template, clone_from: cloneFrom }) {
+    name = String(name || "").trim();
+    if (!name) return { ok: false, errors: ["Give the account a name"] };
+    const [accts, defs, tpls] = await Promise.all([accounts(), defaults(), templates()]);
+    const source = cloneFrom ? accts[cloneFrom]?.raw : tpls[template || "blank"];
+    if (!source) return { ok: false, errors: ["Unknown template or account"] };
+    const raw = newAccount(name, source, Object.keys(accts));
+    const problems = validate(raw, defs);
+    if (problems.length) return { ok: false, errors: problems };
+    try {
+      await writeFile(`accounts/${raw.id}.yaml`, toYaml(raw), `Add account: ${name}`);
+    } catch (e) {
+      if (e.conflict) return { ok: false, errors: ["An account with that id was just created elsewhere. Reload and try again."] };
+      throw e;
+    }
+    invalidate("accounts");
+    return { ok: true, id: raw.id };
+  }
+
+  async function archiveAccount(id) {
+    const entry = (await accounts())[id];
+    if (!entry) throw new GitHubError(404, `Unknown account '${id}'`);
+    const stamp = new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
+    await writeFile(`accounts/_archived/${id}-${stamp}.yaml`, toYaml(entry.raw), `Archive account: ${entry.raw.name}`);
+    await deleteFile(`accounts/${id}.yaml`, `Remove account: ${entry.raw.name}`, entry.sha);
+    invalidate("accounts");
+    return { ok: true };
+  }
+
+  async function setPosted(id, asset, platform, value) {
+    if (!PLATFORMS.includes(platform) || !/^[A-Za-z0-9._-]{1,120}$/.test(String(asset))) {
+      return { ok: false, errors: ["Bad asset or platform"] };
+    }
+    const path = `data/${id}/posted.json`;
+    for (let attempt = 0; attempt < 3; attempt++) { // read-modify-write; retry if a parallel save got in first
+      const { text, sha } = await readFile(path);
+      const data = text ? JSON.parse(text) : {};
+      const marks = data[asset] || (data[asset] = {});
+      if (value) marks[platform] = new Date().toISOString().replace(/\.\d+Z$/, "+00:00");
+      else delete marks[platform];
+      try {
+        await writeFile(path, JSON.stringify(data, null, 2), `Mark ${platform} ${value ? "posted" : "not posted"}: ${asset}`, sha);
+        invalidate(`posted:${id}`);
+        return { ok: true, posted: marks };
+      } catch (e) {
+        if (!e.conflict) throw e;
+      }
+    }
+    return { ok: false, errors: ["Couldn't save, please try again."] };
+  }
+
+  async function generate(id, { count, upload }) {
+    count = Number(count) || 1;
+    if (count < 1 || count > 6) return { ok: false, errors: ["Count must be 1 to 6"] };
+    await request(repoApi(`/actions/workflows/${WORKFLOW}/dispatches`), {
+      method: "POST", body: { ref: "main", inputs: { account: id, count: String(count), upload: upload ? "true" : "false" } },
+    });
+    invalidate("runs");
+    return { ok: true };
+  }
+
+  // ------------------------------------------------------------------ voices (static files in this site)
+  const voiceList = () => cached("voices", 1e9, async () => {
+    const r = await fetch("voices.json", { cache: "no-cache" });
+    if (!r.ok) throw new Error("voices.json is missing from the site");
+    return r.json();
+  });
+  async function voices(locale) {
+    const all = await voiceList();
+    const lang = String(locale).split("-")[0];
+    const exact = all.filter((v) => v.locale === locale);
+    return exact.length ? exact : all.filter((v) => v.locale.startsWith(lang + "-"));
+  }
+  const sampleUrl = (voice) => `samples/${encodeURIComponent(voice)}.mp3`;
+
+  return {
+    init, connect, signOut, lastRepo, connected: () => !!auth, repo: () => auth?.repo,
+    state, account, videos, saveAccount, createAccount, archiveAccount, setPosted, generate,
+    voices, sampleUrl, invalidate, PLATFORMS, GitHubError,
+  };
+})();

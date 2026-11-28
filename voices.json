@@ -1,0 +1,312 @@
+[
+ {
+  "name": "en-US-AnaNeural",
+  "gender": "Female",
+  "locale": "en-US"
+ },
+ {
+  "name": "en-US-AndrewMultilingualNeural",
+  "gender": "Male",
+  "locale": "en-US"
+ },
+ {
+  "name": "en-US-AndrewNeural",
+  "gender": "Male",
+  "locale": "en-US"
+ },
+ {
+  "name": "en-US-AriaNeural",
+  "gender": "Female",
+  "locale": "en-US"
+ },
+ {
+  "name": "en-US-AvaMultilingualNeural",
+  "gender": "Female",
+  "locale": "en-US"
+ },
+ {
+  "name": "en-US-AvaNeural",
+  "gender": "Female",
+  "locale": "en-US"
+ },
+ {
+  "name": "en-US-BrianMultilingualNeural",
+  "gender": "Male",
+  "locale": "en-US"
+ },
+ {
+  "name": "en-US-BrianNeural",
+  "gender": "Male",
+  "locale": "en-US"
+ },
+ {
+  "name": "en-US-ChristopherNeural",
+  "gender": "Male",
+  "locale": "en-US"
+ },
+ {
+  "name": "en-US-EmmaMultilingualNeural",
+  "gender": "Female",
+  "locale": "en-US"
+ },
+ {
+  "name": "en-US-EmmaNeural",
+  "gender": "Female",
+  "locale": "en-US"
+ },
+ {
+  "name": "en-US-EricNeural",
+  "gender": "Male",
+  "locale": "en-US"
+ },
+ {
+  "name": "en-US-GuyNeural",
+  "gender": "Male",
+  "locale": "en-US"
+ },
+ {
+  "name": "en-US-JennyNeural",
+  "gender": "Female",
+  "locale": "en-US"
+ },
+ {
+  "name": "en-US-MichelleNeural",
+  "gender": "Female",
+  "locale": "en-US"
+ },
+ {
+  "name": "en-US-RogerNeural",
+  "gender": "Male",
+  "locale": "en-US"
+ },
+ {
+  "name": "en-US-SteffanNeural",
+  "gender": "Male",
+  "locale": "en-US"
+ },
+ {
+  "name": "en-IN-NeerjaExpressiveNeural",
+  "gender": "Female",
+  "locale": "en-IN"
+ },
+ {
+  "name": "en-IN-NeerjaNeural",
+  "gender": "Female",
+  "locale": "en-IN"
+ },
+ {
+  "name": "en-IN-PrabhatNeural",
+  "gender": "Male",
+  "locale": "en-IN"
+ },
+ {
+  "name": "en-GB-LibbyNeural",
+  "gender": "Female",
+  "locale": "en-GB"
+ },
+ {
+  "name": "en-GB-MaisieNeural",
+  "gender": "Female",
+  "locale": "en-GB"
+ },
+ {
+  "name": "en-GB-RyanNeural",
+  "gender": "Male",
+  "locale": "en-GB"
+ },
+ {
+  "name": "en-GB-SoniaNeural",
+  "gender": "Female",
+  "locale": "en-GB"
+ },
+ {
+  "name": "en-GB-ThomasNeural",
+  "gender": "Male",
+  "locale": "en-GB"
+ },
+ {
+  "name": "en-AU-NatashaNeural",
+  "gender": "Female",
+  "locale": "en-AU"
+ },
+ {
+  "name": "en-AU-WilliamMultilingualNeural",
+  "gender": "Male",
+  "locale": "en-AU"
+ },
+ {
+  "name": "te-IN-MohanNeural",
+  "gender": "Male",
+  "locale": "te-IN"
+ },
+ {
+  "name": "te-IN-ShrutiNeural",
+  "gender": "Female",
+  "locale": "te-IN"
+ },
+ {
+  "name": "hi-IN-MadhurNeural",
+  "gender": "Male",
+  "locale": "hi-IN"
+ },
+ {
+  "name": "hi-IN-SwaraNeural",
+  "gender": "Female",
+  "locale": "hi-IN"
+ },
+ {
+  "name": "ta-IN-PallaviNeural",
+  "gender": "Female",
+  "locale": "ta-IN"
+ },
+ {
+  "name": "ta-IN-ValluvarNeural",
+  "gender": "Male",
+  "locale": "ta-IN"
+ },
+ {
+  "name": "kn-IN-GaganNeural",
+  "gender": "Male",
+  "locale": "kn-IN"
+ },
+ {
+  "name": "kn-IN-SapnaNeural",
+  "gender": "Female",
+  "locale": "kn-IN"
+ },
+ {
+  "name": "ml-IN-MidhunNeural",
+  "gender": "Male",
+  "locale": "ml-IN"
+ },
+ {
+  "name": "ml-IN-SobhanaNeural",
+  "gender": "Female",
+  "locale": "ml-IN"
+ },
+ {
+  "name": "mr-IN-AarohiNeural",
+  "gender": "Female",
+  "locale": "mr-IN"
+ },
+ {
+  "name": "mr-IN-ManoharNeural",
+  "gender": "Male",
+  "locale": "mr-IN"
+ },
+ {
+  "name": "bn-IN-BashkarNeural",
+  "gender": "Male",
+  "locale": "bn-IN"
+ },
+ {
+  "name": "bn-IN-TanishaaNeural",
+  "gender": "Female",
+  "locale": "bn-IN"
+ },
+ {
+  "name": "gu-IN-DhwaniNeural",
+  "gender": "Female",
+  "locale": "gu-IN"
+ },
+ {
+  "name": "gu-IN-NiranjanNeural",
+  "gender": "Male",
+  "locale": "gu-IN"
+ },
+ {
+  "name": "es-ES-AlvaroNeural",
+  "gender": "Male",
+  "locale": "es-ES"
+ },
+ {
+  "name": "es-ES-ElviraNeural",
+  "gender": "Female",
+  "locale": "es-ES"
+ },
+ {
+  "name": "es-ES-XimenaNeural",
+  "gender": "Female",
+  "locale": "es-ES"
+ },
+ {
+  "name": "es-MX-DaliaNeural",
+  "gender": "Female",
+  "locale": "es-MX"
+ },
+ {
+  "name": "es-MX-JorgeNeural",
+  "gender": "Male",
+  "locale": "es-MX"
+ },
+ {
+  "name": "pt-BR-AntonioNeural",
+  "gender": "Male",
+  "locale": "pt-BR"
+ },
+ {
+  "name": "pt-BR-FranciscaNeural",
+  "gender": "Female",
+  "locale": "pt-BR"
+ },
+ {
+  "name": "pt-BR-ThalitaMultilingualNeural",
+  "gender": "Female",
+  "locale": "pt-BR"
+ },
+ {
+  "name": "fr-FR-DeniseNeural",
+  "gender": "Female",
+  "locale": "fr-FR"
+ },
+ {
+  "name": "fr-FR-EloiseNeural",
+  "gender": "Female",
+  "locale": "fr-FR"
+ },
+ {
+  "name": "fr-FR-HenriNeural",
+  "gender": "Male",
+  "locale": "fr-FR"
+ },
+ {
+  "name": "fr-FR-RemyMultilingualNeural",
+  "gender": "Male",
+  "locale": "fr-FR"
+ },
+ {
+  "name": "fr-FR-VivienneMultilingualNeural",
+  "gender": "Female",
+  "locale": "fr-FR"
+ },
+ {
+  "name": "de-DE-ChristophNeural",
+  "gender": "Male",
+  "locale": "de-DE"
+ },
+ {
+  "name": "de-DE-TanjaNeural",
+  "gender": "Female",
+  "locale": "de-DE"
+ },
+ {
+  "name": "ar-SA-HamedNeural",
+  "gender": "Male",
+  "locale": "ar-SA"
+ },
+ {
+  "name": "ar-SA-ZariyahNeural",
+  "gender": "Female",
+  "locale": "ar-SA"
+ },
+ {
+  "name": "id-ID-ArdiNeural",
+  "gender": "Male",
+  "locale": "id-ID"
+ },
+ {
+  "name": "id-ID-GadisNeural",
+  "gender": "Female",
+  "locale": "id-ID"
+ }
+]

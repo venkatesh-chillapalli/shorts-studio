@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; connect-src 'self' https://api.github.com; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<title>Shorts Studio</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f7a5c'/%3E%3Cpath d='M12 9l12 7-12 7z' fill='white'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-in">
+    <a class="brand" href="#/"><span class="logo" aria-hidden="true">▶</span><b>Shorts Studio</b></a>
+    <select class="switcher needs-auth" id="switcher" aria-label="Switch account" hidden></select>
+    <a class="btn needs-auth" href="#/new" hidden>+ New account</a>
+    <button class="btn needs-auth" id="refresh" title="Reload everything from GitHub" hidden>↻ Refresh</button>
+    <button class="btn" id="theme" title="Switch light/dark" aria-label="Switch light or dark theme">◐</button>
+    <button class="btn needs-auth" id="signout" title="Forget the token on this device" hidden>Sign out</button>
+  </div>
+</header>
+
+<main class="wrap" id="view"><p class="muted">Loading…</p></main>
+
+<div id="toasts" role="status" aria-live="polite"></div>
+
+<script src="vendor/js-yaml.min.js"></script>
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

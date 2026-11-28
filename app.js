@@ -1,0 +1,708 @@
+"use strict";
+/* Shorts Studio web app. Routes: #/  #/new  #/a/<id>  #/a/<id>/settings  #/a/<id>/runs */
+
+// ---------------------------------------------------------------- helpers
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmtDate = (iso) => iso ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "—";
+const fmtSize = (b) => !b ? "" : b > 1e9 ? (b / 1e9).toFixed(1) + " GB" : b > 1e6 ? (b / 1e6).toFixed(1) + " MB" : Math.round(b / 1e3) + " KB";
+const ago = (iso) => {
+  if (!iso) return "";
+  const s = (Date.now() - new Date(iso)) / 1000;
+  if (s < 90) return "just now";
+  if (s < 3600) return Math.round(s / 60) + " min ago";
+  if (s < 86400) return Math.round(s / 3600) + " h ago";
+  return Math.round(s / 86400) + " d ago";
+};
+const getPath = (o, p) => p.split(".").reduce((a, k) => (a == null ? undefined : a[k]), o);
+const setPath = (o, p, v) => {
+  const ks = p.split(".");
+  let cur = o;
+  ks.slice(0, -1).forEach((k) => { if (typeof cur[k] !== "object" || cur[k] === null || Array.isArray(cur[k])) cur[k] = {}; cur = cur[k]; });
+  cur[ks[ks.length - 1]] = v;
+};
+const PLATFORMS = [["youtube", "YouTube", "YT"], ["instagram", "Instagram", "IG"], ["facebook", "Facebook", "FB"]];
+const TOKEN_URL = "https://github.com/settings/personal-access-tokens/new?" + new URLSearchParams({
+  name: "Shorts Studio",
+  description: "Lets the Shorts Studio web app manage my video accounts.",
+  expires_in: "366",
+  contents: "write",
+  actions: "write",
+}).toString();
+
+function toast(msg, bad = false) {
+  const t = document.createElement("div");
+  t.className = "toast" + (bad ? " bad" : "");
+  t.textContent = msg;
+  $("#toasts").appendChild(t);
+  setTimeout(() => t.remove(), bad ? 8000 : 3500);
+}
+const view = () => $("#view");
+const banners = (errs) => (errs || []).map((e) => `<div class="banner">${esc(e)}</div>`).join("");
+
+// Never run (or ask for a token) inside someone else's frame.
+const FRAMED = (() => { try { return window.top !== window.self; } catch (e) { return true; } })();
+
+// ---------------------------------------------------------------- state + routing
+let STATE = null;
+let ROUTE = [];
+
+async function loadState(refresh = false) {
+  STATE = await Studio.state(refresh);
+  renderTopbar();
+}
+const account = (id) => STATE.accounts.find((a) => a.id === id);
+
+function renderTopbar() {
+  const on = Studio.connected() && STATE;
+  $$(".needs-auth").forEach((el) => { el.hidden = !on; });
+  if (!on) return;
+  const current = ROUTE[0] === "a" ? ROUTE[1] : "";
+  $("#switcher").innerHTML = `<option value="">All accounts</option>` + STATE.accounts.map((a) =>
+    `<option value="${esc(a.id)}" ${a.id === current ? "selected" : ""}>${esc(a.name)}${a.enabled ? "" : " (off)"}</option>`).join("");
+}
+
+async function route(keepScroll = false) {
+  ROUTE = (location.hash.slice(1) || "/").split("/").filter(Boolean);
+  if (FRAMED) {
+    view().innerHTML = `<div class="card setup"><h1>Open Shorts Studio in its own tab</h1><p><a href="${esc(location.href)}" target="_top" rel="noopener">Open it here</a>.</p></div>`;
+    return;
+  }
+  if (!Studio.connected()) return viewSetup();
+  if (!STATE) {
+    view().innerHTML = `<p class="muted">Loading your accounts from GitHub…</p>`;
+    try { await loadState(); } catch (e) { return handleError(e); }
+  }
+  renderTopbar();
+  if (!keepScroll) window.scrollTo(0, 0);
+  try {
+    if (!ROUTE.length) return viewOverview();
+    if (ROUTE[0] === "new") return viewNew();
+    if (ROUTE[0] === "a" && ROUTE[1]) {
+      if (!account(ROUTE[1])) { await loadState(true); if (!account(ROUTE[1])) { location.hash = "#/"; return; } }
+      const tab = ROUTE[2] || "videos";
+      if (tab === "settings") return await viewSettings(ROUTE[1]);
+      if (tab === "runs") return viewRuns(ROUTE[1]);
+      return await viewVideos(ROUTE[1]);
+    }
+    location.hash = "#/";
+  } catch (e) {
+    handleError(e);
+  }
+}
+
+function handleError(e) {
+  if (e && e.status === 401) {
+    Studio.signOut();
+    STATE = null;
+    renderTopbar();
+    return viewSetup(e.message);
+  }
+  view().innerHTML = `<div class="banner bad">${esc(e && e.message ? e.message : e)}</div>
+    <button class="btn" id="retry">Try again</button>`;
+  $("#retry")?.addEventListener("click", async () => { STATE = null; route(); });
+}
+
+// ---------------------------------------------------------------- setup / sign in
+function viewSetup(message = "") {
+  renderTopbar();
+  view().innerHTML = `
+    <div class="card setup">
+      <h1>Connect Shorts Studio</h1>
+      <p class="muted">Shorts Studio runs entirely in your browser. It reads and saves your accounts, videos and history
+        in your private GitHub repository using a token you create. The token stays in this browser and is only ever
+        sent to GitHub.</p>
+      ${message ? `<div class="banner bad">${esc(message)}</div>` : ""}
+      <h2>1. Create a token (one time per device, about 2 minutes)</h2>
+      <ol class="steps">
+        <li><a class="btn primary" href="${esc(TOKEN_URL)}" target="_blank" rel="noopener">Open GitHub's token page</a>
+          (sign in to GitHub if asked). The name, expiry and permissions are filled in for you.</li>
+        <li>Under <b>Repository access</b>, choose <b>Only select repositories</b> and pick your videos repository.</li>
+        <li>Under <b>Permissions</b>, check that <b>Contents</b> and <b>Actions</b> both say <b>Read and write</b>.</li>
+        <li>Click <b>Generate token</b>, then copy the token (it starts with <code>github_pat_</code>).</li>
+      </ol>
+      <h2>2. Connect</h2>
+      <form id="connect" class="connect-form" autocomplete="off">
+        <div class="field"><label for="c-repo">Your videos repository</label>
+          <input type="text" id="c-repo" placeholder="your-name/finance-shorts" value="${esc(Studio.lastRepo())}" spellcheck="false">
+          <div class="help">owner/name, exactly as in the repository's GitHub address.</div></div>
+        <div class="field"><label for="c-token">GitHub token</label>
+          <input type="password" id="c-token" placeholder="github_pat_…" spellcheck="false"></div>
+        <label class="check"><input type="checkbox" id="c-remember" checked> Remember on this device (untick on shared computers)</label>
+        <div class="row-flex"><button class="btn primary" type="submit" id="c-go">Connect</button></div>
+      </form>
+      <p class="muted small">To download videos, also be signed in to github.com in this browser: downloads come straight from your private repository.</p>
+    </div>`;
+  $("#connect").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const btn = $("#c-go");
+    btn.disabled = true; btn.textContent = "Connecting…";
+    try {
+      await Studio.connect($("#c-repo").value, $("#c-token").value, $("#c-remember").checked);
+      $("#c-token").value = "";
+      STATE = null;
+      toast("Connected");
+      location.hash = "#/";
+      route();
+    } catch (e) {
+      toast(e.message, true);
+      btn.disabled = false; btn.textContent = "Connect";
+    }
+  });
+}
+
+// ---------------------------------------------------------------- shared bits
+function jobBadge(j) {
+  if (!j) return '<span class="badge b-neutral">No runs yet</span>';
+  if (j.status !== "completed") return `<span class="badge b-info">${j.status === "queued" ? "Queued" : "Running"}</span>`;
+  if (j.conclusion === "success") return '<span class="badge b-ok">Succeeded</span>';
+  if (j.conclusion === "cancelled" || j.conclusion === "skipped") return `<span class="badge b-neutral">${esc(j.conclusion)}</span>`;
+  return '<span class="badge b-bad">Failed</span>';
+}
+
+function accountHead(acc, tab) {
+  const genUpload = acc.youtube_auto ? `<label class="check"><input type="checkbox" id="gen-upload"> auto-upload to YouTube</label>` : "";
+  return `
+  <div class="page-head">
+    <h1>${esc(acc.name)}</h1>
+    <span class="badge ${acc.enabled ? "b-ok" : "b-neutral"}">${acc.enabled ? "On: daily" : "Off"}</span>
+    <span class="muted small">${esc(acc.niche || "")} · ${esc(acc.language || "")}</span>
+    <span class="spacer"></span>
+    <div class="row-flex">
+      <select id="gen-count" aria-label="How many videos" style="width:auto">${[1, 2, 3, 4, 5, 6].map((n) => `<option value="${n}">${n} video${n > 1 ? "s" : ""}</option>`).join("")}</select>
+      ${genUpload}
+      <button class="btn primary" id="gen">▶ Make now</button>
+    </div>
+  </div>
+  ${acc.problems.length ? `<div class="banner bad">Settings need fixing before this account can run: ${esc(acc.problems.join("; "))}</div>` : ""}
+  <nav class="tabs">
+    <a class="tab ${tab === "videos" ? "active" : ""}" href="#/a/${esc(acc.id)}">Videos</a>
+    <a class="tab ${tab === "settings" ? "active" : ""}" href="#/a/${esc(acc.id)}/settings">Settings</a>
+    <a class="tab ${tab === "runs" ? "active" : ""}" href="#/a/${esc(acc.id)}/runs">Runs</a>
+  </nav>`;
+}
+
+function wireGenerate(acc) {
+  $("#gen").addEventListener("click", async () => {
+    const btn = $("#gen");
+    btn.disabled = true;
+    try {
+      const r = await Studio.generate(acc.id, { count: +$("#gen-count").value, upload: !!$("#gen-upload")?.checked });
+      if (!r.ok) throw new Error(r.errors.join("; "));
+      toast("Started in the cloud. Videos show up here in about 5-10 minutes (watch the Runs tab).");
+    } catch (e) { toast(e.message, true); }
+    btn.disabled = false;
+  });
+}
+
+// ---------------------------------------------------------------- overview
+function viewOverview() {
+  const s = STATE;
+  const cards = s.accounts.map((a) => `
+    <div class="card acct">
+      <div class="acct-head">
+        <div style="flex:1;min-width:0">
+          <a class="acct-name" href="#/a/${esc(a.id)}">${esc(a.name)}</a>
+          <div class="acct-niche">${esc(a.niche || "")} · ${esc(a.language || "")}</div>
+        </div>
+        <span class="badge ${a.enabled ? "b-ok" : "b-neutral"}">${a.enabled ? "On" : "Off"}</span>
+      </div>
+      ${a.problems.length ? `<div class="banner bad small" style="margin:0">Settings need fixing</div>` : ""}
+      <div class="stats">
+        <div class="stat"><b>${a.stats.ready}</b><span>Ready to post</span></div>
+        <div class="stat"><b>${a.stats.this_week}</b><span>This week</span></div>
+        <div class="stat"><b>${a.stats.failed}</b><span>Failed</span></div>
+      </div>
+      <div class="small muted">Last run: ${jobBadge(a.last_job)} ${a.last_job ? esc(ago(a.last_job.started)) : ""}
+        ${a.youtube_auto ? ' · <span class="badge b-info">YouTube auto-upload</span>' : ""}</div>
+      <div class="acct-actions">
+        <a class="btn primary small" href="#/a/${esc(a.id)}">Videos</a>
+        <a class="btn small" href="#/a/${esc(a.id)}/settings">Settings</a>
+        <a class="btn small" href="#/a/${esc(a.id)}/runs">Runs</a>
+      </div>
+    </div>`).join("");
+
+  view().innerHTML = `
+    ${banners(s.errors)}
+    <div class="page-head">
+      <h1>Your accounts</h1><span class="spacer"></span>
+      <span class="muted small">Next daily run: ${esc(fmtDate(s.next_run))} (accounts that are On)</span>
+    </div>
+    <div class="grid">${cards}<a class="card new-card" href="#/new">+ New account</a></div>
+    <section class="block">
+      <h2>Recent runs</h2>
+      ${runsList(s.runs, null)}
+    </section>`;
+}
+
+function runsList(runs, accountId) {
+  const rows = runs.map((r) => {
+    const jobs = accountId ? r.jobs.filter((j) => j.account === accountId) : r.jobs;
+    if (accountId && !jobs.length) return "";
+    const nameOf = (id) => account(id)?.name || id;
+    const took = (j) => j.completed && j.started ? Math.max(1, Math.round((new Date(j.completed) - new Date(j.started)) / 60000)) + " min" : "";
+    const result = r.status !== "completed" ? '<span class="badge b-info">Running</span>'
+      : r.conclusion === "success" ? '<span class="badge b-ok">Succeeded</span>'
+      : r.conclusion === "cancelled" ? '<span class="badge b-neutral">Cancelled</span>'
+      : '<span class="badge b-bad">Problems</span>';
+    return `<div class="lrow">
+      <div><a href="${esc(r.url)}" target="_blank" rel="noopener">#${esc(r.number)}</a></div>
+      <div class="small">${esc(fmtDate(r.started))}<div class="muted">${r.event === "schedule" ? "Daily schedule" : r.event === "workflow_dispatch" ? "Started by you" : esc(r.event)}</div></div>
+      <div>${result}</div>
+      <div class="jobs">${jobs.map((j) => `<a href="${esc(j.url)}" target="_blank" rel="noopener" title="${esc(took(j))}">${jobBadge(j).replace(/>([^<]+)</, (m, label) => `>${esc(nameOf(j.account))}: ${label}<`)}</a>`).join("") || '<span class="muted small">no account jobs</span>'}</div>
+    </div>`;
+  }).join("");
+  return rows ? `<div class="card list runs">${rows}</div>` : `<div class="card empty">No runs yet.</div>`;
+}
+
+// ---------------------------------------------------------------- best posting time
+function tzParts(date, tz) {
+  const f = new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", weekday: "short" });
+  const o = {};
+  for (const p of f.formatToParts(date)) o[p.type] = p.value;
+  return o;
+}
+function nextBest(times, tz) {
+  if (!times || !tz) return null;
+  const now = new Date();
+  try {
+    for (let d = 0; d < 8; d++) {
+      const probe = new Date(now.getTime() + d * 86400000);
+      const o = tzParts(probe, tz);
+      const offset = Date.UTC(+o.year, +o.month - 1, +o.day, +o.hour % 24, +o.minute) - Math.floor(probe.getTime() / 60000) * 60000;
+      const list = ((o.weekday === "Sat" || o.weekday === "Sun") ? times.weekend : times.weekday) || [];
+      for (const hm of [...list].sort()) {
+        const [hh, mm] = hm.split(":").map(Number);
+        const when = new Date(Date.UTC(+o.year, +o.month - 1, +o.day, hh, mm) - offset);
+        if (when > now) return { when, hm };
+      }
+    }
+  } catch (e) { return null; }
+  return null;
+}
+const bestLabel = (cfg, platform) => {
+  const b = nextBest(cfg?.posting_times?.[platform], cfg?.posting_times?.timezone);
+  if (!b) return "";
+  return `Best next time: <b>${esc(b.when.toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" }))}</b> your time (${esc(b.hm)} ${esc(cfg.posting_times.timezone.split("/").pop().replace("_", " "))})`;
+};
+
+// ---------------------------------------------------------------- videos
+const OPEN = new Set();
+let VFILTER = "all", VQUERY = "";
+
+async function viewVideos(id) {
+  const acc = account(id);
+  view().innerHTML = accountHead(acc, "videos") + `<p class="muted">Loading videos…</p>`;
+  wireGenerate(acc);
+  const [videos, detail] = await Promise.all([Studio.videos(id), Studio.account(id)]);
+  const cfg = detail.merged;
+
+  const isPosted = (v) => PLATFORMS.every(([p]) => v.posted?.[p]);
+  const statusBadge = (v) => {
+    if (v.status === "uploaded") return '<span class="badge b-info">On YouTube (private draft)</span>';
+    if (v.status === "rendered") return '<span class="badge b-ok">Ready to post</span>';
+    if (v.status === "failed") return '<span class="badge b-bad">Failed</span>';
+    return `<span class="badge b-warn">${esc(v.status)}</span>`;
+  };
+  const matches = (v) => {
+    if (VFILTER === "ready" && (v.status === "failed" || isPosted(v))) return false;
+    if (VFILTER === "posted" && !isPosted(v)) return false;
+    if (VFILTER === "failed" && v.status !== "failed") return false;
+    if (VQUERY && !((v.title || "") + " " + (v.topic || "")).toLowerCase().includes(VQUERY)) return false;
+    return true;
+  };
+  const copyField = (i, label, key, text) => `
+    <div class="field-copy"><label>${esc(label)} <button class="btn small" data-copy="${i}|${key}">Copy</button></label><pre>${esc(text)}</pre></div>`;
+
+  const postPanel = (v, i) => {
+    const pt = v.platform_text;
+    if (!pt) return `<div class="postit"><div class="pbox muted small">Ready-to-paste text isn't available for this older video.</div></div>`;
+    const box = (p, title, inner) => `
+      <div class="pbox">
+        <h3>${title}<span class="spacer"></span>
+          <label class="check"><input type="checkbox" data-posted="${i}|${p}" ${v.posted?.[p] ? "checked" : ""}> Posted</label></h3>
+        ${inner}
+        <div class="besttime">${bestLabel(cfg, p)}</div>
+      </div>`;
+    const studio = v.youtube_id ? `<div class="small"><a href="https://studio.youtube.com/video/${encodeURIComponent(v.youtube_id)}/edit" target="_blank" rel="noopener">Open in YouTube Studio</a> (already uploaded as a private draft)</div>` : "";
+    return `<div class="postit">
+      ${box("youtube", "YouTube Shorts", studio + copyField(i, "Title", "youtube.title", pt.youtube.title) + copyField(i, "Description", "youtube.description", pt.youtube.description) + copyField(i, "Tags", "youtube.tags", (pt.youtube.tags || []).join(", ")))}
+      ${box("instagram", "Instagram Reels", copyField(i, "Caption", "instagram.caption", pt.instagram.caption))}
+      ${box("facebook", "Facebook Reels", copyField(i, "Caption", "facebook.caption", pt.facebook.caption))}
+    </div>`;
+  };
+
+  function render() {
+    const rows = videos.map((v, i) => [v, i]).filter(([v]) => matches(v));
+    const list = rows.map(([v, i]) => {
+      const meta = [v.topic && v.topic !== v.title ? v.topic : "", fmtDate(v.created), v.fact_check_fixes ? `fact-check fixed ${v.fact_check_fixes}` : ""].filter(Boolean).join(" · ");
+      const dots = PLATFORMS.map(([p, , short]) => `<span class="dot ${v.posted?.[p] ? "on" : ""}" title="${v.posted?.[p] ? "Posted " + esc(fmtDate(v.posted[p])) : "Not posted yet"}">${short}</span>`).join("");
+      const canPost = v.status !== "failed";
+      const download = v.download
+        ? `<a class="btn small primary" href="${esc(v.download.url)}" target="_blank" rel="noopener" title="Downloads from your private GitHub repository (be signed in to github.com)">⬇ Download${v.download.size ? ` <span style="opacity:.8">${esc(fmtSize(v.download.size))}</span>` : ""}</a>`
+        : v.status === "failed" ? `<span class="muted small">No video file</span>` : `<span class="muted small">File is only on the PC that made it</span>`;
+      const yt = v.youtube_id ? `<a class="btn small" href="https://studio.youtube.com/video/${encodeURIComponent(v.youtube_id)}/edit" target="_blank" rel="noopener">YouTube Studio</a>` : "";
+      return `<div class="vcard">
+        <div class="vtop">
+          <div><div class="vtitle">${esc(v.title || v.topic || v.asset || "Untitled")}</div>
+            <div class="vmeta">${statusBadge(v)} ${esc(meta)}</div>
+            ${v.error ? `<div class="verr">${esc(v.error)}</div>` : ""}</div>
+          <div class="vactions">
+            ${canPost ? `<span class="posted-dots" aria-label="Posted to">${dots}</span>` : ""}
+            ${download}${yt}
+            ${canPost ? `<button class="btn small" data-toggle="${i}">${OPEN.has(v.asset) ? "Hide text" : "Post it"}</button>` : ""}
+          </div>
+        </div>
+        ${canPost && OPEN.has(v.asset) ? postPanel(v, i) : ""}
+      </div>`;
+    }).join("");
+
+    const chips = [["all", "All"], ["ready", "Ready to post"], ["posted", "Posted everywhere"], ["failed", "Failed"]]
+      .map(([k, l]) => `<button class="chip" data-filter="${k}" aria-pressed="${VFILTER === k}">${l}</button>`).join("");
+    view().innerHTML = accountHead(acc, "videos") + `
+      <div class="row-flex" style="margin-bottom:12px">
+        <div class="chips">${chips}</div><span class="spacer"></span>
+        <input type="search" id="vsearch" placeholder="Search title or topic" value="${esc(VQUERY)}" style="max-width:240px">
+        <button class="btn small" id="vrefresh">↻ Refresh</button>
+      </div>
+      <div class="card">${list || `<div class="empty">${videos.length ? "No videos match." : "No videos yet. Click ▶ Make now, or wait for the daily run."}</div>`}</div>
+      <p class="muted small">Downloads come straight from your private GitHub repository, so be signed in to github.com in this browser.</p>`;
+    wireGenerate(acc);
+
+    $$("[data-filter]").forEach((b) => b.addEventListener("click", () => { VFILTER = b.dataset.filter; render(); }));
+    $("#vsearch").addEventListener("input", (e) => {
+      VQUERY = e.target.value.trim().toLowerCase();
+      const pos = e.target.selectionStart;
+      render();
+      const s = $("#vsearch"); s.focus(); s.setSelectionRange(pos, pos);
+    });
+    $("#vrefresh").addEventListener("click", async () => { Studio.invalidate(); await loadState(); viewVideos(id); });
+    $$("[data-toggle]").forEach((b) => b.addEventListener("click", () => {
+      const a = videos[+b.dataset.toggle].asset;
+      OPEN.has(a) ? OPEN.delete(a) : OPEN.add(a);
+      render();
+    }));
+    $$("[data-copy]").forEach((b) => b.addEventListener("click", async () => {
+      const [i, key] = b.dataset.copy.split("|");
+      let text = getPath(videos[+i].platform_text, key);
+      if (Array.isArray(text)) text = text.join(", ");
+      try { await navigator.clipboard.writeText(text || ""); toast("Copied"); } catch (e) { toast("Couldn't copy: select the text and copy it by hand", true); }
+    }));
+    $$("[data-posted]").forEach((c) => c.addEventListener("change", async () => {
+      const [i, p] = c.dataset.posted.split("|");
+      const v = videos[+i];
+      c.disabled = true;
+      try {
+        const r = await Studio.setPosted(id, v.asset, p, c.checked);
+        if (!r.ok) throw new Error((r.errors || []).join("; "));
+        v.posted = r.posted;
+        render();
+      } catch (e) { c.checked = !c.checked; c.disabled = false; toast(e.message, true); }
+    }));
+  }
+  render();
+}
+
+// ---------------------------------------------------------------- runs
+function viewRuns(id) {
+  const acc = account(id);
+  view().innerHTML = accountHead(acc, "runs") + `
+    <p class="muted small">Each run makes this account's videos in the cloud and stores them permanently. The daily run is at ${esc(fmtDate(STATE.next_run))} when the account is On. New videos appear under Videos when a run finishes.</p>
+    ${runsList(STATE.runs, id)}
+    <div class="row-flex" style="margin-top:12px"><button class="btn small" id="rrefresh">↻ Refresh</button></div>`;
+  wireGenerate(acc);
+  $("#rrefresh").addEventListener("click", async () => { await loadState(true); viewRuns(id); });
+}
+
+// ---------------------------------------------------------------- settings form
+const LANGS = ["English", "Telugu", "Hindi", "Tamil", "Kannada", "Malayalam", "Marathi", "Bengali", "Gujarati", "Spanish", "Portuguese", "French", "German", "Arabic", "Indonesian"];
+const LOCALES = ["en-US", "en-IN", "en-GB", "en-AU", "te-IN", "hi-IN", "ta-IN", "kn-IN", "ml-IN", "mr-IN", "bn-IN", "gu-IN", "es-ES", "es-MX", "pt-BR", "fr-FR", "de-DE", "ar-SA", "id-ID"];
+const TIMEZONES = ["America/New_York", "America/Chicago", "America/Los_Angeles", "Europe/London", "Asia/Kolkata", "Asia/Dubai", "Asia/Singapore", "Australia/Sydney"];
+const FONTS = ["DejaVu Sans", "Noto Sans", "Noto Sans Telugu", "Noto Sans Devanagari", "Noto Sans Tamil", "Noto Sans Kannada", "Noto Sans Malayalam"];
+const RATES = ["-20%", "-15%", "-10%", "-5%", "+0%", "+5%", "+10%", "+15%", "+20%"];
+
+const SCHEMA = [
+  { id: "basics", title: "Basics", note: "Who this account is for. The script writer uses all of this.", fields: [
+    { path: "name", label: "Account name", type: "text" },
+    { path: "enabled", label: "Make videos every day", type: "toggle", help: "Off = the daily run skips this account. You can still use ▶ Make now." },
+    { path: "language", label: "Narration language", type: "text", list: LANGS },
+    { path: "locale", label: "Locale", type: "text", list: LOCALES, help: "language-COUNTRY, e.g. te-IN. Sets news region and the voice list." },
+    { path: "niche", label: "Niche", type: "textarea", wide: true, rows: 2 },
+    { path: "audience", label: "Audience", type: "textarea", wide: true, rows: 2 },
+    { path: "tone", label: "Tone", type: "text", wide: true },
+    { path: "closing_line", label: "Closing line", type: "text", wide: true, help: "Spoken and captioned at the end of every video. {name} is replaced with the account name." },
+    { path: "videos_per_run", label: "Videos per day", type: "number", min: 1, max: 6 },
+  ] },
+  { id: "topics", title: "Topic sources", note: "Where topic ideas come from. Turn on the ones that fit the niche.", fields: [
+    { path: "topics.sources.google_trends.enabled", label: "Google Trends", type: "toggle" },
+    { path: "topics.sources.google_trends.geo", label: "Trends country code", type: "text", help: "US, IN, GB…" },
+    { path: "topics.sources.google_news.enabled", label: "Google News search", type: "toggle" },
+    { path: "topics.sources.google_news.queries", label: "News searches (one per line)", type: "list", rows: 4 },
+    { path: "topics.sources.hackernews.enabled", label: "Hacker News front page (tech)", type: "toggle" },
+    { path: "topics.sources.wikipedia_onthisday.enabled", label: "Wikipedia: on this day (history)", type: "toggle" },
+    { path: "topics.sources.wikipedia_onthisday.lang", label: "Wikipedia language code", type: "text", help: "en, te, hi…" },
+    { path: "topics.sources.rss.enabled", label: "Custom RSS feeds", type: "toggle" },
+    { path: "topics.sources.rss.urls", label: "Feed URLs (one per line)", type: "list", rows: 3 },
+    { path: "topics.topic_rules", label: "Topic rules", type: "textarea", wide: true, rows: 3, help: "What to prefer or avoid when picking topics." },
+    { path: "topics.evergreen", label: "Evergreen topic ideas (one per line)", type: "list", wide: true, rows: 8 },
+    { path: "topics.avoid_repeat_days", label: "Don't repeat a topic for (days)", type: "number", min: 0, max: 365 },
+  ] },
+  { id: "script", title: "Script & fact-check", note: "How scripts are written and checked before they're voiced.", fields: [
+    { path: "script.min_words", label: "Minimum words", type: "number", min: 30, max: 400 },
+    { path: "script.max_words", label: "Maximum words", type: "number", min: 30, max: 400, help: "About 2.5 English words per second." },
+    { path: "script.hook_styles", label: "Opening hook styles (one per line, rotated)", type: "list", wide: true, rows: 5 },
+    { path: "script.extra_rules", label: "Extra writing rules", type: "textarea", wide: true, rows: 3 },
+    { path: "script.banned_phrases", label: "Banned phrases (one per line)", type: "list", rows: 3 },
+    { path: "script.fact_check.enabled", label: "Fact-check every script", type: "toggle" },
+    { path: "script.fact_check.guidance", label: "What the fact-checker focuses on", type: "textarea", wide: true, rows: 3 },
+    { path: "script.disclaimer", label: "Disclaimer (added to descriptions)", type: "textarea", wide: true, rows: 2 },
+  ] },
+  { id: "voice", title: "Voice", note: "Free neural voices. Pick one, then press Hear sample.", fields: [
+    { path: "voice.name", label: "Voice", type: "voice", wide: true },
+    { path: "voice.rate", label: "Speaking speed", type: "select", options: RATES, help: "+0% is natural. Lower = slower." },
+    { path: "voice.fallbacks", label: "Backup voices (one per line)", type: "list", rows: 2, help: "Used only if the main voice fails." },
+  ] },
+  { id: "look", title: "Captions & footage", note: "How the burned-in captions look and what footage fills gaps.", fields: [
+    { path: "video.caption.font", label: "Caption font", type: "text", list: FONTS, help: "Telugu/Hindi need the matching Noto font." },
+    { path: "video.caption.size", label: "Caption size", type: "number", min: 40, max: 160 },
+    { path: "video.caption.words_per_group", label: "Words on screen at once", type: "number", min: 1, max: 6 },
+    { path: "video.caption.margin_v", label: "Distance from bottom (px)", type: "number", min: 0, max: 1500 },
+    { path: "video.caption.color", label: "Text color", type: "color" },
+    { path: "video.caption.highlight", label: "Spoken-word highlight", type: "color" },
+    { path: "video.caption.outline", label: "Outline thickness", type: "number", min: 0, max: 20 },
+    { path: "video.caption.uppercase", label: "UPPERCASE captions (Latin scripts)", type: "toggle" },
+    { path: "video.fallback_queries", label: "Fallback footage searches (one per line)", type: "list", rows: 3 },
+    { path: "video.music_volume", label: "Background music volume (0-1)", type: "number", min: 0, max: 1, step: 0.01, help: "Music files go in assets/<account id>/music/ in the videos repository." },
+  ] },
+  { id: "times", title: "Posting times", note: "Best times to post, in the audience's timezone (24-hour, comma-separated). Shown next to each video.", fields: [
+    { path: "posting_times.timezone", label: "Audience timezone", type: "text", list: TIMEZONES, wide: true },
+    { path: "posting_times.youtube.weekday", label: "YouTube: weekdays", type: "times" },
+    { path: "posting_times.youtube.weekend", label: "YouTube: weekends", type: "times" },
+    { path: "posting_times.instagram.weekday", label: "Instagram: weekdays", type: "times" },
+    { path: "posting_times.instagram.weekend", label: "Instagram: weekends", type: "times" },
+    { path: "posting_times.facebook.weekday", label: "Facebook: weekdays", type: "times" },
+    { path: "posting_times.facebook.weekend", label: "Facebook: weekends", type: "times" },
+  ] },
+  { id: "text", title: "Titles & captions", note: "Extra text added to the ready-to-paste YouTube, Instagram and Facebook text.", fields: [
+    { path: "platform_text.category_id", label: "YouTube category", type: "select", options: [["27", "Education"], ["28", "Science & Technology"], ["22", "People & Blogs"], ["24", "Entertainment"], ["25", "News & Politics"]] },
+    { path: "platform_text.credit_line", label: "Credit line", type: "text" },
+    { path: "platform_text.default_tags", label: "YouTube tags always added (one per line)", type: "list", rows: 4 },
+    { path: "platform_text.extra_hashtags", label: "Hashtags always added (one per line)", type: "list", rows: 4 },
+  ] },
+  { id: "publish", title: "Publishing", note: "Right now you post by hand from the Videos tab. YouTube auto-upload needs this channel's own keys. Instagram and Facebook auto-posting are not built yet.", fields: [
+    { path: "publish.youtube.enabled", label: "Auto-upload to YouTube as a private draft", type: "toggle" },
+    { path: "publish.youtube.mode", label: "Upload mode", type: "select", options: [["private", "Private draft"], ["scheduled", "Scheduled (after API audit)"], ["public", "Public immediately"]] },
+    { path: "publish.youtube.secrets_prefix", label: "Secrets prefix", type: "text", help: "Blank for Money Decimal. Others, e.g. HISTORY_ (keys HISTORY_YT_CLIENT_ID…)." },
+    { path: "publish.youtube.made_for_kids", label: "Made for kids", type: "toggle" },
+  ] },
+];
+
+const assToHex = (s) => /^&H[0-9A-Fa-f]{8}$/.test(s || "") ? "#" + s.slice(8, 10) + s.slice(6, 8) + s.slice(4, 6) : "#ffffff";
+const hexToAss = (h) => "&H00" + (h.slice(5, 7) + h.slice(3, 5) + h.slice(1, 3)).toUpperCase();
+const fid = (path) => "f-" + path.replace(/\./g, "-");
+const speedOf = (rate) => { const n = parseInt(String(rate).replace("%", ""), 10); return Number.isFinite(n) ? Math.min(2, Math.max(0.5, 1 + n / 100)) : 1; };
+
+function fieldHtml(f, cfg) {
+  const v = getPath(cfg, f.path);
+  const id = fid(f.path);
+  const help = f.help ? `<div class="help">${esc(f.help)}</div>` : "";
+  const dl = f.list ? `<datalist id="${id}-dl">${f.list.map((x) => `<option value="${esc(x)}">`).join("")}</datalist>` : "";
+  let input;
+  switch (f.type) {
+    case "toggle":
+      return `<div class="field ${f.wide ? "wide" : ""}" data-path="${f.path}"><label class="toggle"><input type="checkbox" id="${id}" ${v ? "checked" : ""}> ${esc(f.label)}</label>${help}<div class="ferr"></div></div>`;
+    case "textarea": input = `<textarea id="${id}" rows="${f.rows || 3}">${esc(v ?? "")}</textarea>`; break;
+    case "list": input = `<textarea id="${id}" rows="${f.rows || 4}">${esc((v || []).join("\n"))}</textarea>`; break;
+    case "times": input = `<input type="text" id="${id}" value="${esc((v || []).join(", "))}" placeholder="12:30, 19:00">`; break;
+    case "number": input = `<input type="number" id="${id}" value="${esc(v ?? "")}" ${f.min != null ? `min="${f.min}"` : ""} ${f.max != null ? `max="${f.max}"` : ""} step="${f.step || 1}">`; break;
+    case "color": input = `<input type="color" id="${id}" value="${assToHex(v)}">`; break;
+    case "select": {
+      const opts = f.options.map((o) => Array.isArray(o) ? o : [o, o]);
+      if (v != null && !opts.some(([val]) => String(val) === String(v))) opts.unshift([v, v]);
+      input = `<select id="${id}">${opts.map(([val, lab]) => `<option value="${esc(val)}" ${String(val) === String(v) ? "selected" : ""}>${esc(lab)}</option>`).join("")}</select>`;
+      break;
+    }
+    case "voice":
+      input = `<div class="voice-row"><select id="${id}"><option value="${esc(v)}">${esc(v)}</option></select><button class="btn" type="button" id="hear">▶ Hear sample</button></div><audio id="sample" hidden preload="none"></audio>`;
+      break;
+    default: input = `<input type="text" id="${id}" value="${esc(v ?? "")}" ${f.list ? `list="${id}-dl"` : ""}>`;
+  }
+  return `<div class="field ${f.wide ? "wide" : ""}" data-path="${f.path}"><label for="${id}">${esc(f.label)}</label>${input}${dl}${help}<div class="ferr"></div></div>`;
+}
+
+function readField(f) {
+  const el = document.getElementById(fid(f.path));
+  switch (f.type) {
+    case "toggle": return el.checked;
+    case "number": return el.value === "" ? null : (f.step && f.step < 1 ? parseFloat(el.value) : parseInt(el.value, 10));
+    case "list": return el.value.split("\n").map((x) => x.trim()).filter(Boolean);
+    case "times": return el.value.split(/[,\s]+/).map((x) => x.trim()).filter(Boolean);
+    case "color": return hexToAss(el.value);
+    case "text": return el.value.trim();
+    default: return el.value;
+  }
+}
+
+async function viewSettings(id) {
+  const acc = account(id);
+  view().innerHTML = accountHead(acc, "settings") + `<p class="muted">Loading settings…</p>`;
+  wireGenerate(acc);
+  const detail = await Studio.account(id);
+  const cfg = detail.merged;
+
+  view().innerHTML = accountHead(acc, "settings") + `
+    <div id="form-errors"></div>
+    <div class="form-layout">
+      <nav class="form-nav">${SCHEMA.map((s) => `<a href="#/a/${esc(id)}/settings" data-jump="${s.id}">${esc(s.title)}</a>`).join("")}</nav>
+      <div>
+        ${SCHEMA.map((s) => `<section class="card fsection" id="sec-${s.id}"><h2>${esc(s.title)}</h2><p>${esc(s.note)}</p>
+          <div class="fields">${s.fields.map((f) => fieldHtml(f, cfg)).join("")}</div></section>`).join("")}
+        <section class="card fsection"><h2>Remove account</h2><p>Stops all videos for this account and moves its settings to accounts/_archived/ (videos already made stay downloadable on GitHub).</p>
+          <button class="btn danger" id="archive">Remove ${esc(acc.name)}</button></section>
+        <div class="savebar"><button class="btn primary" id="save">Save settings</button>
+          <span class="muted small">Saved settings go to GitHub, so the next cloud run uses them.</span></div>
+      </div>
+    </div>`;
+  wireGenerate(acc);
+
+  $$("[data-jump]").forEach((a) => a.addEventListener("click", (ev) => {
+    ev.preventDefault();
+    document.getElementById("sec-" + a.dataset.jump).scrollIntoView({ behavior: "smooth" });
+  }));
+
+  async function loadVoices() {
+    const sel = document.getElementById(fid("voice.name"));
+    const current = sel.value;
+    const locale = document.getElementById(fid("locale")).value.trim() || "en-US";
+    try {
+      const list = await Studio.voices(locale);
+      const names = list.map((v) => v.name);
+      sel.innerHTML = (names.includes(current) ? "" : `<option value="${esc(current)}">${esc(current)} (not in ${esc(locale)})</option>`) +
+        list.map((v) => `<option value="${esc(v.name)}" ${v.name === current ? "selected" : ""}>${esc(v.name)} · ${esc(v.gender)}</option>`).join("");
+    } catch (e) { toast("Couldn't load voices: " + e.message, true); }
+  }
+  loadVoices();
+  document.getElementById(fid("locale")).addEventListener("change", loadVoices);
+  $("#hear").addEventListener("click", async () => {
+    const voice = document.getElementById(fid("voice.name")).value;
+    const speed = speedOf(document.getElementById(fid("voice.rate")).value);
+    const a = $("#sample");
+    a.src = Studio.sampleUrl(voice);
+    a.defaultPlaybackRate = speed;
+    a.playbackRate = speed;
+    a.preservesPitch = true;
+    try { await a.play(); } catch (e) { toast("No sample available for this voice yet.", true); }
+  });
+
+  $("#save").addEventListener("click", async () => {
+    const raw = structuredClone(detail.raw);
+    SCHEMA.forEach((s) => s.fields.forEach((f) => setPath(raw, f.path, readField(f))));
+    $$(".field").forEach((el) => { el.classList.remove("invalid"); $(".ferr", el).textContent = ""; });
+    $("#form-errors").innerHTML = "";
+    const btn = $("#save");
+    btn.disabled = true; btn.textContent = "Saving…";
+    try {
+      const r = await Studio.saveAccount(id, raw);
+      if (!r.ok) {
+        const all = SCHEMA.flatMap((s) => s.fields.map((f) => f.path)).sort((a, b) => b.length - a.length);
+        (r.errors || []).forEach((err) => {
+          const path = all.find((p) => err.startsWith(p));
+          const el = path && $(`.field[data-path="${path}"]`);
+          if (el) { el.classList.add("invalid"); $(".ferr", el).textContent = err; }
+        });
+        $("#form-errors").innerHTML = `<div class="banner bad">Fix these and save again:<br>${(r.errors || []).map(esc).join("<br>")}</div>`;
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      } else {
+        toast("Saved. The next run uses these settings.");
+        detail.raw = raw;
+        await loadState(true);
+      }
+    } catch (e) { toast(e.message, true); }
+    btn.disabled = false; btn.textContent = "Save settings";
+  });
+
+  $("#archive").addEventListener("click", async () => {
+    if (!confirm(`Remove "${acc.name}"? It stops making videos. Its settings are kept in accounts/_archived/ and existing videos stay on GitHub.`)) return;
+    try {
+      await Studio.archiveAccount(id);
+      toast(`${acc.name} removed`);
+      await loadState(true);
+      location.hash = "#/";
+    } catch (e) { toast(e.message, true); }
+  });
+}
+
+// ---------------------------------------------------------------- new account
+function viewNew() {
+  let chosen = { template: STATE.templates[0]?.key };
+  const tpls = STATE.templates.map((t) => `
+    <button class="tpl" type="button" data-tpl="${esc(t.key)}" aria-pressed="${t.key === chosen.template}">
+      <b>${esc(t.label)}</b><span class="muted small">${esc(t.description)}</span></button>`).join("");
+  view().innerHTML = `
+    ${banners(STATE.errors)}
+    <div class="page-head"><h1>New account</h1></div>
+    <div class="card fsection">
+      <h2>1. Start from</h2>
+      <div class="tpl-grid">${tpls}</div>
+      <div class="field" style="max-width:420px"><label for="clone">…or copy an existing account</label>
+        <select id="clone"><option value="">Don't copy</option>${STATE.accounts.map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join("")}</select></div>
+      <h2 style="margin-top:18px">2. Name it</h2>
+      <div class="field" style="max-width:420px;margin-top:8px"><label for="newname">Account name</label>
+        <input type="text" id="newname" placeholder="e.g. Past Pixels" maxlength="60">
+        <div class="help">You can change everything afterwards in Settings. New accounts start Off.</div></div>
+      <div class="row-flex" style="margin-top:16px"><button class="btn primary" id="create">Create account</button><a class="btn" href="#/">Cancel</a></div>
+    </div>`;
+  $$("[data-tpl]").forEach((b) => b.addEventListener("click", () => {
+    chosen = { template: b.dataset.tpl };
+    $("#clone").value = "";
+    $$("[data-tpl]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  }));
+  $("#clone").addEventListener("change", (e) => {
+    if (e.target.value) { chosen = { clone_from: e.target.value }; $$("[data-tpl]").forEach((x) => x.setAttribute("aria-pressed", "false")); }
+  });
+  $("#create").addEventListener("click", async () => {
+    const name = $("#newname").value.trim();
+    if (!name) { toast("Give the account a name", true); $("#newname").focus(); return; }
+    const btn = $("#create");
+    btn.disabled = true; btn.textContent = "Creating…";
+    try {
+      const r = await Studio.createAccount({ name, ...chosen });
+      if (!r.ok) throw new Error((r.errors || []).join("; "));
+      toast(`${name} created. Review its settings, then switch it On.`);
+      await loadState(true);
+      location.hash = `#/a/${r.id}/settings`;
+    } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = "Create account"; }
+  });
+}
+
+// ---------------------------------------------------------------- global wiring
+$("#switcher").addEventListener("change", (e) => { location.hash = e.target.value ? `#/a/${e.target.value}` : "#/"; });
+$("#refresh").addEventListener("click", async () => {
+  const btn = $("#refresh");
+  btn.disabled = true;
+  try { await loadState(true); route(true); toast("Up to date"); } catch (e) { handleError(e); }
+  btn.disabled = false;
+});
+$("#signout").addEventListener("click", () => {
+  if (!confirm("Sign out of Shorts Studio on this device? You'll need your token to connect again.")) return;
+  Studio.signOut();
+  STATE = null;
+  location.hash = "#/";
+  route();
+});
+$("#theme").addEventListener("click", () => {
+  const root = document.documentElement;
+  const dark = root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+  root.dataset.theme = dark ? "light" : "dark";
+  try { localStorage.setItem("shorts-studio-theme", root.dataset.theme); } catch (e) { /* ignore */ }
+});
+try { const t = localStorage.getItem("shorts-studio-theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) { /* ignore */ }
+
+window.addEventListener("hashchange", () => route());
+setInterval(async () => { // keep the overview and runs fresh; never re-render a form mid-edit
+  if (Studio.connected() && STATE && (ROUTE.length === 0 || ROUTE[2] === "runs")) { try { await loadState(); route(true); } catch (e) { /* next tick */ } }
+}, 60000);
+
+Studio.init();
+route();
