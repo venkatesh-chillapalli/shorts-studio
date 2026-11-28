@@ -74,7 +74,7 @@ window.Studio = (() => {
     return `GitHub error ${status}${raw ? ": " + raw : ""}`;
   }
 
-  async function request(url, { method = "GET", body, accept = "application/vnd.github+json", text = false } = {}) {
+  async function request(url, { method = "GET", body, accept = "application/vnd.github+json", text = false, blob = false } = {}) {
     if (!auth) throw new GitHubError(401, "Not connected.");
     const headers = { Accept: accept, Authorization: `Bearer ${auth.token}`, "X-GitHub-Api-Version": "2022-11-28" };
     if (body !== undefined) headers["Content-Type"] = "application/json";
@@ -90,7 +90,7 @@ window.Studio = (() => {
       try { raw = (await r.json()).message || ""; } catch (e) { /* not JSON */ }
       throw new GitHubError(r.status, explain(r.status, raw), raw);
     }
-    return text ? r.text() : r.json();
+    return text ? r.text() : blob ? r.blob() : r.json();
   }
 
   const repoApi = (p) => `${API}/repos/${auth.repo}${p}`;
@@ -345,6 +345,34 @@ window.Studio = (() => {
     }));
   });
 
+  // Preview copies live in branches previews/<account> (release files can't be streamed into a page).
+  const previewBranches = () => cached("preview-branches", 60, async () => {
+    const out = new Set();
+    for (let page = 1; page <= 3; page++) {
+      const batch = await request(repoApi(`/branches?per_page=100&page=${page}`));
+      for (const b of batch) if (b.name.startsWith("previews/")) out.add(b.name.slice("previews/".length));
+      if (batch.length < 100) break;
+    }
+    return out;
+  });
+  const previewFiles = (id) => cached(`previews:${id}`, 60, async () => {
+    if (!(await previewBranches()).has(id)) return new Set();
+    const items = await request(repoApi(`/contents?ref=${encodeURIComponent(`previews/${id}`)}`));
+    return new Set((Array.isArray(items) ? items : []).filter((i) => i.type === "file").map((i) => i.name));
+  });
+  const previewBlobs = new Map();
+  function previewUrl(id, asset) {
+    const key = `${id}/${asset}`;
+    if (!previewBlobs.has(key)) {
+      const p = request(repoApi(`/contents/${encodeURIComponent(`${asset}.mp4`)}?ref=${encodeURIComponent(`previews/${id}`)}`),
+        { accept: "application/vnd.github.raw+json", blob: true })
+        .then((b) => URL.createObjectURL(new Blob([b], { type: "video/mp4" })));
+      previewBlobs.set(key, p);
+      p.catch(() => previewBlobs.delete(key));
+    }
+    return previewBlobs.get(key);
+  }
+
   function nextRun() {
     const now = new Date();
     const n = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), CRON_UTC[0], CRON_UTC[1]));
@@ -353,7 +381,9 @@ window.Studio = (() => {
   }
 
   async function videos(id) {
-    const [hist, post, rels] = await Promise.all([history(id), posted(id), releases().catch(() => ({}))]);
+    const [hist, post, rels, prev] = await Promise.all([
+      history(id), posted(id), releases().catch(() => ({})), previewFiles(id).catch(() => new Set()),
+    ]);
     return hist.map((v) => {
       let download = null;
       if (v.release && v.asset) {
@@ -363,7 +393,10 @@ window.Studio = (() => {
           size: known?.size || null,
         };
       }
-      return { ...v, status: v.status || (v.youtube_id ? "uploaded" : "unknown"), download, posted: post[v.asset || ""] || {} };
+      return {
+        ...v, status: v.status || (v.youtube_id ? "uploaded" : "unknown"), download,
+        preview: !!v.asset && prev.has(`${v.asset}.mp4`), posted: post[v.asset || ""] || {},
+      };
     }).sort((a, b) => (b.created || "").localeCompare(a.created || ""));
   }
 
@@ -509,6 +542,6 @@ window.Studio = (() => {
   return {
     init, connect, signOut, lastRepo, connected: () => !!auth, repo: () => auth?.repo,
     state, account, videos, saveAccount, createAccount, archiveAccount, setPosted, generate,
-    voices, sampleUrl, invalidate, PLATFORMS, GitHubError,
+    voices, sampleUrl, previewUrl, invalidate, PLATFORMS, GitHubError,
   };
 })();

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self'; connect-src 'self' https://api.github.com; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self' https://api.github.com; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex, nofollow">
 <title>Shorts Studio</title>
@@ -25,6 +25,12 @@
 <main class="wrap" id="view"><p class="muted">Loading…</p></main>
 
 <div id="toasts" role="status" aria-live="polite"></div>
+
+<dialog class="player" id="player" aria-label="Watch video">
+  <div class="dialog-bar"><span id="player-title"></span><button class="btn small" id="player-close">Close</button></div>
+  <video id="player-video" controls playsinline preload="metadata"></video>
+  <div class="dialog-foot" id="player-status"></div>
+</dialog>
 
 <script src="vendor/js-yaml.min.js"></script>
 <script src="data.js"></script>

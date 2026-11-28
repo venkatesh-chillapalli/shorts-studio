@@ -350,6 +350,7 @@ async function viewVideos(id) {
             ${v.error ? `<div class="verr">${esc(v.error)}</div>` : ""}</div>
           <div class="vactions">
             ${canPost ? `<span class="posted-dots" aria-label="Posted to">${dots}</span>` : ""}
+            ${v.preview ? `<button class="btn small" data-watch="${i}">▶ Watch</button>` : ""}
             ${download}${yt}
             ${canPost ? `<button class="btn small" data-toggle="${i}">${OPEN.has(v.asset) ? "Hide text" : "Post it"}</button>` : ""}
           </div>
@@ -378,6 +379,7 @@ async function viewVideos(id) {
       const s = $("#vsearch"); s.focus(); s.setSelectionRange(pos, pos);
     });
     $("#vrefresh").addEventListener("click", async () => { Studio.invalidate(); await loadState(); viewVideos(id); });
+    $$("[data-watch]").forEach((b) => b.addEventListener("click", () => watch(id, videos[+b.dataset.watch])));
     $$("[data-toggle]").forEach((b) => b.addEventListener("click", () => {
       const a = videos[+b.dataset.toggle].asset;
       OPEN.has(a) ? OPEN.delete(a) : OPEN.add(a);
@@ -402,6 +404,28 @@ async function viewVideos(id) {
     }));
   }
   render();
+}
+
+// ---------------------------------------------------------------- watch (preview player)
+let WATCHING = 0;
+async function watch(accountId, v) {
+  const dlg = $("#player");
+  const vid = $("#player-video");
+  const ticket = ++WATCHING; // ignore a slow load if another video was opened meanwhile
+  $("#player-title").textContent = v.title || v.asset;
+  $("#player-status").textContent = "Loading…";
+  vid.removeAttribute("src");
+  vid.load();
+  if (!dlg.open) dlg.showModal();
+  try {
+    const url = await Studio.previewUrl(accountId, v.asset);
+    if (ticket !== WATCHING || !dlg.open) return;
+    vid.src = url;
+    $("#player-status").textContent = "Preview quality. Use Download for the full-quality file.";
+    vid.play().catch(() => { /* the user can press play */ });
+  } catch (e) {
+    if (ticket === WATCHING) $("#player-status").textContent = "Couldn't load this video: " + e.message;
+  }
 }
 
 // ---------------------------------------------------------------- runs
@@ -698,6 +722,15 @@ $("#theme").addEventListener("click", () => {
   try { localStorage.setItem("shorts-studio-theme", root.dataset.theme); } catch (e) { /* ignore */ }
 });
 try { const t = localStorage.getItem("shorts-studio-theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) { /* ignore */ }
+
+$("#player-close").addEventListener("click", () => $("#player").close());
+$("#player").addEventListener("close", () => {
+  WATCHING++;
+  const v = $("#player-video");
+  v.pause();
+  v.removeAttribute("src");
+  v.load();
+});
 
 window.addEventListener("hashchange", () => route());
 setInterval(async () => { // keep the overview and runs fresh; never re-render a form mid-edit

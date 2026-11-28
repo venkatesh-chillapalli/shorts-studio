@@ -15,8 +15,11 @@ browser through the GitHub API.
   browser's storage and is sent only to `api.github.com`.
 - Settings are saved as commits in your videos repository (using your GitHub noreply address);
   the daily cloud run picks them up.
-- Video downloads come straight from your repository's releases, so be signed in to github.com in
-  the same browser.
+- **▶ Watch** plays a small 480p preview copy that each run saves to the branch `previews/<account>`
+  of your videos repository (kept for 30 days by default). Release files can't be streamed into a
+  web page, but branch files can be read through the API with your token.
+- Full-quality downloads come straight from your repository's releases, so be signed in to
+  github.com in the same browser.
 
 ## Connecting
 1. Open the site and click **Open GitHub's token page** (name, expiry and permissions are pre-filled).
