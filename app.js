@@ -705,8 +705,14 @@ const SCHEMA = [
     { path: "explainer.sound_effects", label: "Soft whoosh/pop on scene changes", type: "toggle" },
     { path: "explainer.music_volume", label: "Music bed volume (0 = off)", type: "number", min: 0, max: 0.5, step: 0.01 },
   ] },
-  { id: "voice", title: "Voice", note: "Use a free AI voice, or your own cloned voice (animated explainers only). For your own voice, upload a 15-30 second recording to assets/<account id>/voice/ in the videos repository.", fields: [
-    { path: "voice.engine", label: "Narrator", type: "select", options: [["edge", "AI voice (free)"], ["clone", "My own voice (cloned with Chatterbox)"]], wide: true, help: "If your voice can't be cloned in a run, that video uses the AI voice below." },
+  { id: "voice", title: "Voice", note: "Pick who narrates. ElevenLabs needs your ELEVENLABS_API_KEY in the videos repository's secrets (its free plan doesn't allow monetized use). Own voice: upload a 15-30 second recording to assets/<account id>/voice/.", fields: [
+    { path: "voice.engine", label: "Narrator", type: "select", options: [["edge", "AI voice (free)"], ["elevenlabs", "ElevenLabs voice"], ["clone", "My own voice (cloned with Chatterbox)"]], wide: true, help: "If ElevenLabs or your own voice fails in a run, that video uses the AI voice below." },
+    { path: "voice.elevenlabs.voice_id", label: "ElevenLabs: voice ID", type: "text", help: "From elevenlabs.io: open the voice, click ⋯ then Copy voice ID." },
+    { path: "voice.elevenlabs.model_id", label: "ElevenLabs: model", type: "select", options: [["eleven_multilingual_v2", "Multilingual v2 (best quality)"], ["eleven_turbo_v2_5", "Turbo v2.5 (half the credits)"], ["eleven_flash_v2_5", "Flash v2.5 (half the credits, fastest)"], ["eleven_v3", "v3 (most expressive)"]] },
+    { path: "voice.elevenlabs.stability", label: "ElevenLabs: stability", type: "number", min: 0, max: 1, step: 0.05, help: "Lower = more expressive, higher = steadier." },
+    { path: "voice.elevenlabs.similarity_boost", label: "ElevenLabs: similarity", type: "number", min: 0, max: 1, step: 0.05 },
+    { path: "voice.elevenlabs.style", label: "ElevenLabs: style", type: "number", min: 0, max: 1, step: 0.05, help: "0 is most natural." },
+    { path: "voice.elevenlabs.speed", label: "ElevenLabs: speed", type: "number", min: 0.7, max: 1.2, step: 0.05 },
     { path: "voice.clone.model", label: "Own voice: model", type: "select", options: [["chatterbox", "Chatterbox (best quality)"], ["chatterbox-turbo", "Chatterbox Turbo (faster)"]] },
     { path: "voice.clone.exaggeration", label: "Own voice: expressiveness", type: "number", min: 0.25, max: 1.5, step: 0.05, help: "0.5 natural. Higher = more energetic." },
     { path: "voice.clone.cfg_weight", label: "Own voice: pacing", type: "number", min: 0, max: 1, step: 0.05, help: "0.5 natural. Lower = slower, more deliberate." },

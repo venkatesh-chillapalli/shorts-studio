@@ -267,7 +267,18 @@ window.Studio = (() => {
       p.push("video.hook_text.seconds must be a number from 1 to 6");
     }
     if (!["stock", "explainer"].includes(cfg.video?.style ?? "stock")) p.push('video.style must be "stock" or "explainer"');
-    if (!["edge", "clone"].includes(cfg.voice?.engine ?? "edge")) p.push('voice.engine must be "edge" or "clone"');
+    if (!["edge", "elevenlabs", "clone"].includes(cfg.voice?.engine ?? "edge")) p.push('voice.engine must be "edge", "elevenlabs" or "clone"');
+    const el = cfg.voice?.elevenlabs || {};
+    const vid = String(el.voice_id || "");
+    if (vid && !/^[A-Za-z0-9]{10,40}$/.test(vid)) p.push("voice.elevenlabs.voice_id must be the voice ID from ElevenLabs (letters and numbers)");
+    if (cfg.voice?.engine === "elevenlabs" && !vid) p.push("voice.elevenlabs.voice_id is required when the narrator is ElevenLabs");
+    if (!["eleven_multilingual_v2", "eleven_turbo_v2_5", "eleven_flash_v2_5", "eleven_v3"].includes(el.model_id ?? "eleven_multilingual_v2")) {
+      p.push("voice.elevenlabs.model_id must be eleven_multilingual_v2, eleven_turbo_v2_5, eleven_flash_v2_5 or eleven_v3");
+    }
+    for (const [key, lo, hi, dflt] of [["stability", 0, 1, 0.5], ["similarity_boost", 0, 1, 0.75], ["style", 0, 1, 0], ["speed", 0.7, 1.2, 1]]) {
+      const x = el[key] ?? dflt;
+      if (typeof x !== "number" || !Number.isFinite(x) || x < lo || x > hi) p.push(`voice.elevenlabs.${key} must be a number from ${lo} to ${hi}`);
+    }
     const vc = cfg.voice?.clone || {};
     if (!["chatterbox", "chatterbox-turbo"].includes(vc.model ?? "chatterbox")) p.push('voice.clone.model must be "chatterbox" or "chatterbox-turbo"');
     for (const [key, lo, hi] of [["exaggeration", 0.25, 1.5], ["cfg_weight", 0, 1]]) {
