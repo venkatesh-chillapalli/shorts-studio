@@ -275,7 +275,7 @@ window.Studio = (() => {
       if (typeof x !== "number" || !Number.isFinite(x) || x < lo || x > hi) p.push(`voice.clone.${key} must be a number from ${lo} to ${hi}`);
     }
     const smp = String(vc.sample || "");
-    if (smp && (smp.includes("..") || /^[\/\\]/.test(smp) || smp.includes(":") || !/\.(wav|mp3|m4a|aac|ogg|opus|webm|flac)$/i.test(smp))) {
+    if (smp && (smp.includes("..") || /^[\/\\]/.test(smp) || smp.includes(":") || !/\.(wav|mp3|m4a|mp4|aac|ogg|opus|webm|flac)$/i.test(smp))) {
       p.push("voice.clone.sample must be an audio file path inside the repository, e.g. assets/money-decimal/voice/me.m4a");
     }
     const ex = cfg.explainer || {};
