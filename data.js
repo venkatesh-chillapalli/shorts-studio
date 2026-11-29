@@ -266,6 +266,13 @@ window.Studio = (() => {
     if (typeof hk.seconds !== "number" || !Number.isFinite(hk.seconds) || hk.seconds < 1 || hk.seconds > 6) {
       p.push("video.hook_text.seconds must be a number from 1 to 6");
     }
+    if (!["stock", "explainer"].includes(cfg.video?.style ?? "stock")) p.push('video.style must be "stock" or "explainer"');
+    const ex = cfg.explainer || {};
+    if (!["short", "medium", "long"].includes(ex.length ?? "medium")) p.push('explainer.length must be "short", "medium" or "long"');
+    needInt("explainer.words_per_group", ex.words_per_group ?? 3, 1, 6);
+    needInt("explainer.fps", ex.fps ?? 30, 24, 60);
+    const mv = ex.music_volume ?? 0.07;
+    if (typeof mv !== "number" || !Number.isFinite(mv) || mv < 0 || mv > 0.5) p.push("explainer.music_volume must be a number from 0 to 0.5");
 
     const pt = cfg.posting_times || {};
     needText("posting_times.timezone", pt.timezone, 60);
@@ -518,6 +525,7 @@ window.Studio = (() => {
       id, name: entry.raw.name, enabled: !!entry.raw.enabled, niche: cfg.niche, language: cfg.language, locale: cfg.locale,
       videos_per_run: cfg.videos_per_run, youtube_auto: !!cfg.publish?.youtube?.enabled, problems: validate(entry.raw, defs),
       audiences: (Array.isArray(cfg.audiences) ? cfg.audiences : []).map((a) => ({ id: a.id, label: a.label, share: a.share })),
+      style: cfg.video?.style || "stock", length: cfg.explainer?.length || "medium",
       stats: {
         total: vids.length, ready: ready.length,
         this_week: vids.filter((v) => (v.created || "") >= weekAgo).length,
@@ -683,11 +691,20 @@ window.Studio = (() => {
     return { ok: true, warnings };
   }
 
-  async function generate(id, { count, upload, audience }) {
+  async function generate(id, { count, upload, audience, topic, prompt, length }) {
     count = Number(count) || 1;
     if (count < 1 || count > 6) return { ok: false, errors: ["Count must be 1 to 6"] };
+    topic = String(topic || "").replace(/\s+/g, " ").trim();
+    prompt = String(prompt || "").replace(/\s+/g, " ").trim();
+    if (topic.length > 200) return { ok: false, errors: ["The topic must be 200 characters or fewer"] };
+    if (prompt.length > 1000) return { ok: false, errors: ["Extra instructions must be 1,000 characters or fewer"] };
+    if (prompt && !topic) return { ok: false, errors: ["Write a topic too: extra instructions go with a topic"] };
+    if (length && !["short", "medium", "long"].includes(length)) return { ok: false, errors: ["Unknown length"] };
     const inputs = { account: id, count: String(count), upload: upload ? "true" : "false" };
     if (audience) inputs.audience = String(audience);
+    if (topic) inputs.topic = topic;
+    if (prompt) inputs.prompt = prompt;
+    if (length) inputs.length = length;
     await request(repoApi(`/actions/workflows/${WORKFLOW}/dispatches`), { method: "POST", body: { ref: "main", inputs } });
     invalidate("runs");
     return { ok: true };

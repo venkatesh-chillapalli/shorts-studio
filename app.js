@@ -166,22 +166,13 @@ function jobBadge(j) {
 }
 
 function accountHead(acc, tab) {
-  const genUpload = acc.youtube_auto ? `<label class="check"><input type="checkbox" id="gen-upload"> auto-upload to YouTube</label>` : "";
-  const genAudience = acc.audiences?.length > 1
-    ? `<select id="gen-audience" aria-label="Audience for these videos" style="width:auto"><option value="">Keep the mix</option>${acc.audiences.map((a) => `<option value="${esc(a.id)}">Only ${esc(a.label)}</option>`).join("")}</select>`
-    : "";
   return `
   <div class="page-head">
     <h1>${esc(acc.name)}</h1>
     <span class="badge ${acc.enabled ? "b-ok" : "b-neutral"}">${acc.enabled ? "On: daily" : "Off"}</span>
     <span class="muted small">${esc(acc.niche || "")} · ${esc(acc.language || "")}</span>
     <span class="spacer"></span>
-    <div class="row-flex">
-      <select id="gen-count" aria-label="How many videos" style="width:auto">${[1, 2, 3, 4, 5, 6].map((n) => `<option value="${n}">${n} video${n > 1 ? "s" : ""}</option>`).join("")}</select>
-      ${genAudience}
-      ${genUpload}
-      <button class="btn primary" id="gen">▶ Make now</button>
-    </div>
+    <button class="btn primary" id="gen">▶ Make now</button>
   </div>
   ${acc.problems.length ? `<div class="banner bad">Settings need fixing before this account can run: ${esc(acc.problems.join("; "))}</div>` : ""}
   <nav class="tabs">
@@ -191,22 +182,76 @@ function accountHead(acc, tab) {
   </nav>`;
 }
 
-function wireGenerate(acc) {
-  $("#gen").addEventListener("click", async () => {
-    const btn = $("#gen");
-    btn.disabled = true;
-    const count = +$("#gen-count").value;
-    const audSel = $("#gen-audience");
+// "Make now" opens a small form: what to explain, extra instructions, length, how many, audience.
+function makerDialog(acc) {
+  document.getElementById("maker")?.remove();
+  const explainer = acc.style === "explainer";
+  const dlg = document.createElement("dialog");
+  dlg.id = "maker";
+  dlg.className = "maker";
+  dlg.setAttribute("aria-label", "Make a video");
+  dlg.innerHTML = `
+    <form method="dialog" class="maker-in">
+      <h2>Make a video for ${esc(acc.name)}</h2>
+      <p class="muted small">${explainer ? "Animated explainer: plain-language narration with charts, icons and examples." : "Stock-footage video with captions."}</p>
+      <label class="field wide"><span>What should the video explain?</span>
+        <input id="mk-topic" maxlength="200" placeholder="e.g. What is a share" autocomplete="off">
+        <small class="muted">Leave empty to let it pick a trending or evergreen topic by itself.</small></label>
+      <label class="field wide"><span>Extra instructions (optional)</span>
+        <textarea id="mk-prompt" rows="3" maxlength="1000" placeholder="e.g. Explain for complete beginners. Use a cricket team as the example. Mention the risk of losing money."></textarea></label>
+      <div class="maker-row">
+        ${explainer ? `<label class="field"><span>Length</span><select id="mk-length">${LENGTHS_OPTS.map(([v, l]) => `<option value="${v}" ${v === acc.length ? "selected" : ""}>${l}</option>`).join("")}</select></label>` : ""}
+        <label class="field"><span>How many</span><select id="mk-count">${[1, 2, 3, 4, 5, 6].map((n) => `<option value="${n}">${n} video${n > 1 ? "s" : ""}</option>`).join("")}</select></label>
+        ${acc.audiences?.length > 1 ? `<label class="field"><span>Audience</span><select id="mk-audience"><option value="">Keep the mix (${acc.audiences.map((a) => `${esc(a.label)} ${a.share}%`).join(" / ")})</option>${acc.audiences.map((a) => `<option value="${esc(a.id)}">Only ${esc(a.label)}</option>`).join("")}</select></label>` : ""}
+      </div>
+      ${acc.youtube_auto ? `<label class="check"><input type="checkbox" id="mk-upload"> Also upload to YouTube as a private draft</label>` : ""}
+      <p class="muted small" id="mk-note"></p>
+      <div class="maker-foot">
+        <button class="btn" value="cancel" id="mk-cancel">Cancel</button>
+        <button class="btn primary" id="mk-go" value="go">▶ Start</button>
+      </div>
+    </form>`;
+  document.body.append(dlg);
+  const note = () => {
+    const n = +dlg.querySelector("#mk-count").value, aud = dlg.querySelector("#mk-audience");
+    const topic = dlg.querySelector("#mk-topic").value.trim();
+    dlg.querySelector("#mk-note").textContent = topic && n > 1 && aud && !aud.value
+      ? `You'll get ${n} versions of this topic, split across the audience mix (for example one with Indian examples and one with global examples).`
+      : "";
+  };
+  dlg.addEventListener("input", note);
+  dlg.querySelector("#mk-cancel").addEventListener("click", (e) => { e.preventDefault(); dlg.close(); });
+  dlg.addEventListener("close", () => dlg.remove());
+  dlg.querySelector("#mk-go").addEventListener("click", async (e) => {
+    e.preventDefault();
+    const go = dlg.querySelector("#mk-go");
+    const count = +dlg.querySelector("#mk-count").value;
+    const audSel = dlg.querySelector("#mk-audience");
+    const topic = dlg.querySelector("#mk-topic").value.trim();
+    go.disabled = true; go.textContent = "Starting…";
     try {
-      const r = await Studio.generate(acc.id, { count, upload: !!$("#gen-upload")?.checked, audience: audSel?.value || "" });
+      const r = await Studio.generate(acc.id, {
+        count, upload: !!dlg.querySelector("#mk-upload")?.checked, audience: audSel?.value || "",
+        topic, prompt: dlg.querySelector("#mk-prompt").value, length: dlg.querySelector("#mk-length")?.value || "",
+      });
       if (!r.ok) throw new Error(r.errors.join("; "));
-      PENDING[acc.id] = { since: Date.now(), count, audienceLabel: audSel?.value ? audSel.selectedOptions[0].textContent.replace(/^Only /, "") : null };
+      PENDING[acc.id] = { since: Date.now(), count, topic,
+        audienceLabel: audSel?.value ? audSel.selectedOptions[0].textContent.replace(/^Only /, "") : null };
+      dlg.close();
       updateActivityUI();
-      toast("Started in the cloud. You can watch its progress here; it takes about 5-10 minutes.");
+      toast(`Started in the cloud${topic ? `: "${topic}"` : ""}. Progress shows on the Videos tab; it takes about 5-10 minutes.`);
       setTimeout(() => refreshActivity(true), 6000);
-    } catch (e) { toast(e.message, true); }
-    btn.disabled = false;
+    } catch (err) {
+      toast(err.message, true);
+      go.disabled = false; go.textContent = "▶ Start";
+    }
   });
+  dlg.showModal();
+  dlg.querySelector("#mk-topic").focus();
+}
+
+function wireGenerate(acc) {
+  $("#gen").addEventListener("click", () => makerDialog(acc));
 }
 
 // ---------------------------------------------------------------- live progress (videos being made)
@@ -241,7 +286,7 @@ function activityBlock(id) {
   let rows;
   if (!a) {
     rows = Array.from({ length: p.count || 1 }, (_, k) =>
-      progressRow({ index: k + 1, total: p.count, stage_label: "Starting the run…", audience_label: p.audienceLabel }));
+      progressRow({ index: k + 1, total: p.count, title: p.topic || null, stage_label: "Starting the run…", audience_label: p.audienceLabel }));
   } else if (!a.videos.length) {
     rows = [progressRow({ title: a.phase === "saving" ? "Your new videos" : null, stage_label: PHASE_LABELS[a.phase], percent: a.phase === "saving" ? 98 : null })];
   } else {
@@ -611,6 +656,7 @@ const TIMEZONES = ["America/New_York", "America/Chicago", "America/Los_Angeles",
 const FONTS = ["DejaVu Sans", "Noto Sans", "Noto Sans Telugu", "Noto Sans Devanagari", "Noto Sans Tamil", "Noto Sans Kannada", "Noto Sans Malayalam"];
 const RATES = ["-20%", "-15%", "-10%", "-5%", "+0%", "+5%", "+10%", "+15%", "+20%"];
 
+const LENGTHS_OPTS = [["short", "Short (~1 min)"], ["medium", "Medium (~1.5 min)"], ["long", "Long (~2.5 min)"]];
 const SCHEMA = [
   { id: "basics", title: "Basics", note: "Who this account is for. The script writer uses all of this.", fields: [
     { path: "name", label: "Account name", type: "text" },
@@ -650,6 +696,14 @@ const SCHEMA = [
     { path: "script.fact_check.enabled", label: "Fact-check every script", type: "toggle" },
     { path: "script.fact_check.guidance", label: "What the fact-checker focuses on", type: "textarea", wide: true, rows: 3 },
     { path: "script.disclaimer", label: "Disclaimer (added to descriptions)", type: "textarea", wide: true, rows: 2 },
+  ] },
+  { id: "style", title: "Video style", note: "Animated explainers draw charts, icons, characters and diagrams in code and explain the topic step by step. Stock style uses stock footage with captions.", fields: [
+    { path: "video.style", label: "Style", type: "select", options: [["explainer", "Animated explainer"], ["stock", "Stock footage + captions"]], wide: true },
+    { path: "explainer.length", label: "Explainer length (default for Make now and daily runs)", type: "select", options: LENGTHS_OPTS },
+    { path: "explainer.captions", label: "Word-by-word captions under the animation", type: "toggle" },
+    { path: "explainer.words_per_group", label: "Caption words on screen at once", type: "number", min: 1, max: 6 },
+    { path: "explainer.sound_effects", label: "Soft whoosh/pop on scene changes", type: "toggle" },
+    { path: "explainer.music_volume", label: "Music bed volume (0 = off)", type: "number", min: 0, max: 0.5, step: 0.01 },
   ] },
   { id: "voice", title: "Voice", note: "Free neural voices. Pick one, then press Hear sample.", fields: [
     { path: "voice.name", label: "Voice", type: "voice", wide: true },

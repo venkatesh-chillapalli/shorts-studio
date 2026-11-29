@@ -220,3 +220,17 @@ code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size
 .aud-err:empty { display: none; }
 .aud-more { margin-top: 12px; }
 .aud-more summary { cursor: pointer; font-weight: 600; font-size: 13px; color: var(--muted); margin-bottom: 10px; }
+
+/* ---------- make-a-video dialog ---------- */
+dialog.maker { border: 1px solid var(--border); border-radius: 16px; padding: 0; background: var(--surface); color: var(--text);
+  width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 32px); }
+dialog.maker::backdrop { background: rgba(0, 0, 0, .55); }
+.maker-in { padding: 20px; display: flex; flex-direction: column; gap: 12px; }
+.maker-in h2 { margin: 0; font-size: 18px; }
+.maker-in p { margin: 0; }
+.maker-in .field { display: flex; flex-direction: column; gap: 5px; }
+.maker-in .field > span { font-weight: 600; font-size: 13px; }
+.maker-in textarea { resize: vertical; }
+.maker-row { display: flex; gap: 10px; flex-wrap: wrap; }
+.maker-row .field { flex: 1 1 140px; min-width: 0; }
+.maker-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
