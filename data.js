@@ -267,6 +267,17 @@ window.Studio = (() => {
       p.push("video.hook_text.seconds must be a number from 1 to 6");
     }
     if (!["stock", "explainer"].includes(cfg.video?.style ?? "stock")) p.push('video.style must be "stock" or "explainer"');
+    if (!["edge", "clone"].includes(cfg.voice?.engine ?? "edge")) p.push('voice.engine must be "edge" or "clone"');
+    const vc = cfg.voice?.clone || {};
+    if (!["chatterbox", "chatterbox-turbo"].includes(vc.model ?? "chatterbox")) p.push('voice.clone.model must be "chatterbox" or "chatterbox-turbo"');
+    for (const [key, lo, hi] of [["exaggeration", 0.25, 1.5], ["cfg_weight", 0, 1]]) {
+      const x = vc[key] ?? 0.5;
+      if (typeof x !== "number" || !Number.isFinite(x) || x < lo || x > hi) p.push(`voice.clone.${key} must be a number from ${lo} to ${hi}`);
+    }
+    const smp = String(vc.sample || "");
+    if (smp && (smp.includes("..") || /^[\/\\]/.test(smp) || smp.includes(":") || !/\.(wav|mp3|m4a|aac|ogg|opus|webm|flac)$/i.test(smp))) {
+      p.push("voice.clone.sample must be an audio file path inside the repository, e.g. assets/money-decimal/voice/me.m4a");
+    }
     const ex = cfg.explainer || {};
     if (!["short", "medium", "long"].includes(ex.length ?? "medium")) p.push('explainer.length must be "short", "medium" or "long"');
     needInt("explainer.words_per_group", ex.words_per_group ?? 3, 1, 6);

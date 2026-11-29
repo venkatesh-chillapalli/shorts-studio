@@ -705,8 +705,13 @@ const SCHEMA = [
     { path: "explainer.sound_effects", label: "Soft whoosh/pop on scene changes", type: "toggle" },
     { path: "explainer.music_volume", label: "Music bed volume (0 = off)", type: "number", min: 0, max: 0.5, step: 0.01 },
   ] },
-  { id: "voice", title: "Voice", note: "Free neural voices. Pick one, then press Hear sample.", fields: [
-    { path: "voice.name", label: "Voice", type: "voice", wide: true },
+  { id: "voice", title: "Voice", note: "Use a free AI voice, or your own cloned voice (animated explainers only). For your own voice, upload a 15-30 second recording to assets/<account id>/voice/ in the videos repository.", fields: [
+    { path: "voice.engine", label: "Narrator", type: "select", options: [["edge", "AI voice (free)"], ["clone", "My own voice (cloned with Chatterbox)"]], wide: true, help: "If your voice can't be cloned in a run, that video uses the AI voice below." },
+    { path: "voice.clone.model", label: "Own voice: model", type: "select", options: [["chatterbox", "Chatterbox (best quality)"], ["chatterbox-turbo", "Chatterbox Turbo (faster)"]] },
+    { path: "voice.clone.exaggeration", label: "Own voice: expressiveness", type: "number", min: 0.25, max: 1.5, step: 0.05, help: "0.5 natural. Higher = more energetic." },
+    { path: "voice.clone.cfg_weight", label: "Own voice: pacing", type: "number", min: 0, max: 1, step: 0.05, help: "0.5 natural. Lower = slower, more deliberate." },
+    { path: "voice.clone.sample", label: "Own voice: recording file (optional)", type: "text", help: "Blank = the first audio file in assets/<account id>/voice/." },
+    { path: "voice.name", label: "AI voice", type: "voice", wide: true },
     { path: "voice.rate", label: "Speaking speed", type: "select", options: RATES, help: "+0% is natural. Lower = slower." },
     { path: "voice.fallbacks", label: "Backup voices (one per line)", type: "list", rows: 2, help: "Used only if the main voice fails." },
   ] },
