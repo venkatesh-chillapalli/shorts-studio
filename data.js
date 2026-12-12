@@ -293,6 +293,9 @@ window.Studio = (() => {
     if (!["short", "medium", "long"].includes(ex.length ?? "medium")) p.push('explainer.length must be "short", "medium" or "long"');
     needInt("explainer.words_per_group", ex.words_per_group ?? 3, 1, 6);
     needInt("explainer.fps", ex.fps ?? 30, 24, 60);
+    if (!["editorial", "paper"].includes(ex.style ?? "editorial")) p.push('explainer.style must be "editorial" or "paper"');
+    if (![true, false, "keywords", "words", "off"].includes(ex.captions ?? true)) p.push("explainer.captions must be keywords, words or off");
+    if (!["1080p30", "1080p60", "4k60", "4k60-true", "4k30-true"].includes(ex.quality ?? "1080p30")) p.push("explainer.quality must be 1080p30, 1080p60, 4k60, 4k60-true or 4k30-true");
     const mv = ex.music_volume ?? 0.07;
     if (typeof mv !== "number" || !Number.isFinite(mv) || mv < 0 || mv > 0.5) p.push("explainer.music_volume must be a number from 0 to 0.5");
 

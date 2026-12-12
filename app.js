@@ -700,7 +700,9 @@ const SCHEMA = [
   { id: "style", title: "Video style", note: "Animated explainers draw charts, icons, characters and diagrams in code and explain the topic step by step. Stock style uses stock footage with captions.", fields: [
     { path: "video.style", label: "Style", type: "select", options: [["explainer", "Animated explainer"], ["stock", "Stock footage + captions"]], wide: true },
     { path: "explainer.length", label: "Explainer length (default for Make now and daily runs)", type: "select", options: LENGTHS_OPTS },
-    { path: "explainer.captions", label: "Word-by-word captions under the animation", type: "toggle" },
+    { path: "explainer.style", label: "Animation look", type: "select", options: [["editorial", "Editorial: bold colours, clean motion graphics"], ["paper", "Vintage paper: textures, hand-drawn characters"]] },
+    { path: "explainer.quality", label: "Video quality", type: "select", options: [["4k60", "4K 60fps (upscaled from 1080p, recommended)"], ["1080p60", "1080p 60fps"], ["1080p30", "1080p 30fps (fastest)"], ["4k60-true", "4K 60fps, drawn at full 4K (very slow)"], ["4k30-true", "4K 30fps, drawn at full 4K"]], help: "4K takes about 3x longer to make than 1080p30 and uses more of GitHub's free minutes." },
+    { path: "explainer.captions", label: "Captions", type: "select", options: [["keywords", "Keyword captions (one key word at a time)"], ["words", "Word-by-word subtitles"], ["off", "No captions"]] },
     { path: "explainer.words_per_group", label: "Caption words on screen at once", type: "number", min: 1, max: 6 },
     { path: "explainer.sound_effects", label: "Soft whoosh/pop on scene changes", type: "toggle" },
     { path: "explainer.music_volume", label: "Music bed volume (0 = off)", type: "number", min: 0, max: 0.5, step: 0.01 },
