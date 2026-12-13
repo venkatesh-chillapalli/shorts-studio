@@ -272,10 +272,11 @@ window.Studio = (() => {
     const vid = String(el.voice_id || "");
     if (vid && !/^[A-Za-z0-9]{10,40}$/.test(vid)) p.push("voice.elevenlabs.voice_id must be the voice ID from ElevenLabs (letters and numbers)");
     if (cfg.voice?.engine === "elevenlabs" && !vid) p.push("voice.elevenlabs.voice_id is required when the narrator is ElevenLabs");
-    if (!["eleven_multilingual_v2", "eleven_turbo_v2_5", "eleven_flash_v2_5", "eleven_v3"].includes(el.model_id ?? "eleven_multilingual_v2")) {
-      p.push("voice.elevenlabs.model_id must be eleven_multilingual_v2, eleven_turbo_v2_5, eleven_flash_v2_5 or eleven_v3");
+    if (!["eleven_multilingual_v2", "eleven_turbo_v2_5", "eleven_flash_v2_5", "eleven_v3", "eleven_v4"].includes(el.model_id ?? "eleven_multilingual_v2")) {
+      p.push("voice.elevenlabs.model_id must be eleven_multilingual_v2, eleven_turbo_v2_5, eleven_flash_v2_5, eleven_v3 or eleven_v4");
     }
-    for (const [key, lo, hi, dflt] of [["stability", 0, 1, 0.5], ["similarity_boost", 0, 1, 0.75], ["style", 0, 1, 0], ["speed", 0.7, 1.2, 1]]) {
+    if (typeof (el.emotion_tags ?? true) !== "boolean") p.push("voice.elevenlabs.emotion_tags must be true or false");
+    for (const [key, lo, hi, dflt] of [["stability", 0, 1, 0.5], ["similarity_boost", 0, 1, 0.75], ["style", 0, 1, 0], ["speed", 0.7, 1.2, 1], ["tempo", 0.8, 1.3, 1]]) {
       const x = el[key] ?? dflt;
       if (typeof x !== "number" || !Number.isFinite(x) || x < lo || x > hi) p.push(`voice.elevenlabs.${key} must be a number from ${lo} to ${hi}`);
     }
