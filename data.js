@@ -294,6 +294,7 @@ window.Studio = (() => {
     if (!["short", "medium", "long"].includes(ex.length ?? "medium")) p.push('explainer.length must be "short", "medium" or "long"');
     needInt("explainer.words_per_group", ex.words_per_group ?? 3, 1, 6);
     needInt("explainer.fps", ex.fps ?? 30, 24, 60);
+    if (typeof (ex.cover_motto ?? "") !== "string" || (ex.cover_motto ?? "").length > 40) p.push("explainer.cover_motto must be text of at most 40 characters");
     if (!["editorial", "paper"].includes(ex.style ?? "editorial")) p.push('explainer.style must be "editorial" or "paper"');
     if (![true, false, "keywords", "words", "off"].includes(ex.captions ?? true)) p.push("explainer.captions must be keywords, words or off");
     if (!["1080p30", "1080p60", "4k60", "4k60-true", "4k30-true"].includes(ex.quality ?? "1080p30")) p.push("explainer.quality must be 1080p30, 1080p60, 4k60, 4k60-true or 4k30-true");
@@ -530,8 +531,9 @@ window.Studio = (() => {
           size: known?.size || null,
         };
       }
+      const coverAsset = v.release && v.asset ? rels[v.release]?.[`${v.asset}.cover.png`] : null;  // the reel cover image
       return {
-        ...v, key: videoKey(v), status: v.status || (v.youtube_id ? "uploaded" : "unknown"), download,
+        ...v, key: videoKey(v), status: v.status || (v.youtube_id ? "uploaded" : "unknown"), download, cover: coverAsset?.url || null,
         preview: !!v.asset && prev.has(`${v.asset}.mp4`), posted: post[v.asset || ""] || {},
       };
     }).sort((a, b) => (b.created || "").localeCompare(a.created || ""));

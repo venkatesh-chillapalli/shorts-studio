@@ -525,6 +525,7 @@ async function viewVideos(id) {
       const download = v.download
         ? `<a class="btn small primary" href="${esc(v.download.url)}" target="_blank" rel="noopener" title="Downloads from your private GitHub repository (be signed in to github.com)">⬇ Download${v.download.size ? ` <span style="opacity:.8">${esc(fmtSize(v.download.size))}</span>` : ""}</a>`
         : v.status === "failed" ? `<span class="muted small">No video file</span>` : `<span class="muted small">File is only on the PC that made it</span>`;
+      const cover = v.cover ? `<a class="btn small" href="${esc(v.cover)}" target="_blank" rel="noopener" title="Reel cover image: upload it as the Instagram cover">⬇ Cover</a>` : "";
       const yt = v.youtube_id ? `<a class="btn small" href="https://studio.youtube.com/video/${encodeURIComponent(v.youtube_id)}/edit" target="_blank" rel="noopener">YouTube Studio</a>` : "";
       return `<div class="vcard">
         <div class="vtop">
@@ -534,7 +535,7 @@ async function viewVideos(id) {
           <div class="vactions">
             ${canPost ? `<span class="posted-dots" aria-label="Posted to">${dots}</span>` : ""}
             ${v.preview ? `<button class="btn small" data-watch="${i}">▶ Watch</button>` : ""}
-            ${download}${yt}
+            ${download}${cover}${yt}
             ${canPost ? `<button class="btn small" data-toggle="${i}">${OPEN.has(v.asset) ? "Hide text" : "Post it"}</button>` : ""}
             <button class="btn small danger" data-delete="${i}" title="Delete this video permanently">Delete</button>
           </div>
@@ -702,6 +703,7 @@ const SCHEMA = [
     { path: "explainer.length", label: "Explainer length (default for Make now and daily runs)", type: "select", options: LENGTHS_OPTS },
     { path: "explainer.style", label: "Animation look", type: "select", options: [["editorial", "Editorial: bold colours, clean motion graphics"], ["paper", "Vintage paper: textures, hand-drawn characters"]] },
     { path: "explainer.quality", label: "Video quality", type: "select", options: [["4k60", "4K 60fps (upscaled from 1080p, recommended)"], ["1080p60", "1080p 60fps"], ["1080p30", "1080p 30fps (fastest)"], ["4k60-true", "4K 60fps, drawn at full 4K (very slow)"], ["4k30-true", "4K 30fps, drawn at full 4K"]], help: "4K takes about 3x longer to make than 1080p30 and uses more of GitHub's free minutes." },
+    { path: "explainer.cover_motto", label: "Reel cover: small line", type: "text", help: "Shown in italics at the bottom of every reel cover, e.g. learn the game of zeros. Max 40 characters." },
     { path: "explainer.captions", label: "Captions", type: "select", options: [["words", "Spoken captions, word by word (recommended)"], ["keywords", "Keyword captions (one key word at a time)"], ["off", "No captions"]] },
     { path: "explainer.words_per_group", label: "Caption words on screen at once", type: "number", min: 1, max: 6 },
     { path: "explainer.sound_effects", label: "Soft whoosh/pop on scene changes", type: "toggle" },
